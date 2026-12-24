@@ -22,10 +22,20 @@ jobs:
       - name: Add msbuild to PATH
         uses: microsoft/setup-msbuild@v3
       - name: Build app for release
+        env:
+          AQPLUS_PLUGIN_APPROVAL_KEY_BASE64: ${{ vars.AQPLUS_PLUGIN_APPROVAL_KEY_BASE64 }}
         run: |
           $VERSION=git describe
           echo "const char *versionStr = ""$VERSION"";" > System\emulator\Version.cpp
-          cmake -DCMAKE_BUILD_TYPE=Release -A x64 -S System\emulator -B System\emulator\build
+          $cmakeArgs = @('-DCMAKE_BUILD_TYPE=Release', '-A', 'x64', '-S', 'System\emulator', '-B', 'System\emulator\build')
+          $approvalKey = ''
+          if ($env:AQPLUS_PLUGIN_APPROVAL_KEY_BASE64) {
+            $approvalKey = Join-Path $env:RUNNER_TEMP 'aqplus-plugin-approval.der'
+            [IO.File]::WriteAllBytes($approvalKey, [Convert]::FromBase64String($env:AQPLUS_PLUGIN_APPROVAL_KEY_BASE64))
+          }
+          $cmakeArgs += "-DAQPLUS_PLUGIN_APPROVAL_KEY=$approvalKey"
+          cmake @cmakeArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build System\emulator\build --config Release
       - name: Creating release directory structure for portable version
         run: |

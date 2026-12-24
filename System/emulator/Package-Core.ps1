@@ -21,7 +21,9 @@ param(
     [int] $PluginAbi = 1,
 
     [ValidatePattern('^[ -~]{1,127}$')]
-    [string] $DisplayName
+    [string] $DisplayName,
+
+    [switch] $StartInPackageDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -109,6 +111,9 @@ try {
         plugins = [ordered]@{
             'windows-x64' = [ordered]@{ path = "windows-x64/$pluginName" }
         }
+    }
+    if ($StartInPackageDirectory) {
+        $manifest.plugins['windows-x64']['sdWorkingDirectory'] = 'package'
     }
     $manifest | ConvertTo-Json -Depth 5 |
         Set-Content -LiteralPath (Join-Path $emulatorDirectory 'plugin.json') -Encoding ascii

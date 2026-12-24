@@ -54,6 +54,8 @@ Keep the hardware bitstream, its existing AQX launcher, and shared support files
 
 The command copies your release inputs, puts the DLL and manifest under *emulator/*, and optionally writes the overlay label. It checks that the DLL targets x64 and requires a new destination so another release cannot be overwritten. The inputs keep their original contents. Put only the files you intend to distribute in the release-input directory. Use *-PluginAbi* when targeting a different supported ABI, and keep the default of 1 for the current prototype.
 
+Use *-StartInPackageDirectory* if the Windows model opens files relative to its core folder. This writes `"sdWorkingDirectory": "package"` inside the `windows-x64` manifest entry. The emulator starts and resets that worker's UART filesystem context in the folder containing the selected `.core` file. A user can rename the folder without changing the launcher, manifest, or signature. If that folder was selected as the startup core, select it again to save the new path. Packages without the option start at the SD root. Absolute paths still refer to the mounted SD card and use the existing worker filesystem restrictions.
+
 For local testing, point *AQPLUS_EMU_PACKAGE_ROOT* at the absolute path to *test-sd/cores* and mount *test-sd*. Launch from the overlay and from the AQX. Submit that same folder for approval once it works. After approval, distribute one archive containing the complete folder for users to extract under */cores*.
 
 ### Build the Windows diagnostic DLL
@@ -104,6 +106,7 @@ To reproduce the rejection checks, use separate copies of the signed folder. Del
 
 ## Verification so far
 
+- Copied the signed ZX128 pilot to a new folder named `Living room Spectrum` and verified that its manifest, signature, launcher, and `.core` bytes matched the signed original. With both developer overrides cleared, the launcher and a saved startup selection for the new path displayed both snapshots from that folder. A warm reset reopened that list. A signed AQMS package with the option absent still reached the SD root browser in the same build.
 - Built the standalone Windows x64 diagnostic against `CorePlugin.h`. Checked its ABI, raster cadence, reset and overlay output directly. In a separate test profile, `gozwdg.aqx` displayed the diagnostic in the worker and warm and cold resets restarted the pattern. The AQMS package reached its browser in the same build. Launching a diagnostic package with a missing DLL returned to built-in Aquarius+ and reported the failure in the overlay.
 - In a manual check, **Change active core** launched the diagnostic and saved it as the startup core. Selecting the missing-DLL copy reported the failure and returned to built-in Aquarius+. **Restart ESP** restored the last successfully saved diagnostic core.
 - With a temporary approval key and both developer overrides cleared, the same Windows x64 build launched the signed diagnostic through its `.aqx`. An unsigned copy and a signed copy whose `.core` marker changed after signing both reported a load failure in the overlay and returned to built-in Aquarius+.

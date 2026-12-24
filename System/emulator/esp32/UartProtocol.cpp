@@ -56,10 +56,10 @@ public:
     std::unique_ptr<VFSContext> workerVfs;
     unsigned mountGeneration = 0;
 
-    explicit UartProtocolInt(bool worker = false) {
-        if (worker)
-            workerVfs = std::make_unique<VFSContext>(true);
-    }
+    UartProtocolInt() = default;
+
+    explicit UartProtocolInt(const std::string &startingDirectory)
+        : workerVfs(std::make_unique<VFSContext>(true, startingDirectory)) {}
 
     ~UartProtocolInt() override {
         if (workerVfs)
@@ -842,6 +842,6 @@ UartProtocol *UartProtocol::instance() {
     return obj;
 }
 
-std::unique_ptr<UartProtocol> UartProtocol::createForCoreWorker() {
-    return std::make_unique<UartProtocolInt>(true);
+std::unique_ptr<UartProtocol> UartProtocol::createForCoreWorker(const std::string &startingDirectory) {
+    return std::make_unique<UartProtocolInt>(startingDirectory);
 }

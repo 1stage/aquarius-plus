@@ -11,7 +11,8 @@ static inline std::string toUpper(std::string s) {
 #endif
 #endif
 
-VFSContext::VFSContext(bool workerOnly) : workerOnly(workerOnly) {
+VFSContext::VFSContext(bool workerOnly, std::string initialPath)
+    : initialPath(std::move(initialPath)), currentPath(this->initialPath), workerOnly(workerOnly) {
     for (int i = 0; i < MAX_FDS; i++) {
         fdVfs[i] = nullptr;
         fds[i]   = 0;
@@ -160,7 +161,7 @@ static bool wildcardMatch(const std::string &text, const std::string &pattern) {
 
 void VFSContext::reset() {
     closeAll();
-    currentPath.clear();
+    currentPath = initialPath;
 }
 
 void VFSContext::closeAll() {
@@ -432,10 +433,14 @@ int VFSContext::chdir(const std::string &pathArg) {
 }
 
 #ifdef EMULATOR
-std::string VFSContext::resolveSDCardHostPath(const std::string &pathArg) {
+std::string VFSContext::resolveSDCardHostPath(const std::string &pathArg, std::string *normalizedPath) {
     VFS *vfs;
     auto path = resolvePath(pathArg, &vfs);
-    return vfs == getSDCardVFS() ? getSDCardHostPath(path) : std::string{};
+    if (vfs != getSDCardVFS())
+        return {};
+    if (normalizedPath)
+        *normalizedPath = path;
+    return getSDCardHostPath(path);
 }
 #endif
 

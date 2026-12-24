@@ -94,7 +94,7 @@ VFS *getTcpVFS();
 
 class VFSContext {
 public:
-    explicit VFSContext(bool workerOnly = false);
+    explicit VFSContext(bool workerOnly = false, std::string initialPath = {});
 
     static VFSContext *getDefault();
     std::string        getCurrentPath() { return currentPath; }
@@ -137,7 +137,7 @@ public:
     int chdir(const std::string &path);
     int stat(const std::string &path, struct stat *st);
 #ifdef EMULATOR
-    std::string resolveSDCardHostPath(const std::string &path);
+    std::string resolveSDCardHostPath(const std::string &path, std::string *normalizedPath = nullptr);
 #endif
 
     std::pair<int, std::vector<uint8_t>> readFile(const std::string &path, bool zeroTerminate = false);
@@ -145,6 +145,7 @@ public:
 private:
     std::string resolvePath(std::string path, VFS **vfs, std::string *wildCard = nullptr);
 
+    const std::string initialPath;
     std::string currentPath;
     bool        workerOnly;
     VFS        *fdVfs[MAX_FDS];

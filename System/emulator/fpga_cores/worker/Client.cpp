@@ -30,6 +30,9 @@ bool startupFailure(const char *stage, DWORD code) {
 
 class WorkerEmuState final : public EmuState {
 public:
+    explicit WorkerEmuState(const std::string &startingDirectory)
+        : uart(UartProtocol::createForCoreWorker(startingDirectory)) {}
+
     ~WorkerEmuState() override {
         if (process && failure == Failure::none) {
             channel->command = Command::stop;
@@ -208,7 +211,7 @@ public:
 
 private:
     Sandbox sandbox;
-    std::unique_ptr<UartProtocol> uart = UartProtocol::createForCoreWorker();
+    std::unique_ptr<UartProtocol> uart;
     Handle mapping, requestEvent, responseEvent, process, job;
     View channel;
     std::mutex transportMutex;
@@ -274,7 +277,7 @@ private:
 };
 }
 
-std::shared_ptr<EmuState> startCoreWorker(const std::filesystem::path &dll) {
-    auto state = std::make_shared<WorkerEmuState>();
+std::shared_ptr<EmuState> startCoreWorker(const std::filesystem::path &dll, const std::string &startingDirectory) {
+    auto state = std::make_shared<WorkerEmuState>(startingDirectory);
     return state->start(dll) ? state : nullptr;
 }

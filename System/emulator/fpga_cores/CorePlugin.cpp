@@ -15,7 +15,7 @@
 
 #if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
 #include "worker/PackageApproval.h"
-std::shared_ptr<EmuState> startCoreWorker(const std::filesystem::path &dll);
+std::shared_ptr<EmuState> startCoreWorker(const std::filesystem::path &dll, const std::string &startingDirectory);
 #endif
 
 namespace {
@@ -45,10 +45,12 @@ bool isWithin(const fs::path &directory, const fs::path &file) {
 struct PackagePlugin {
     fs::path dll;
     CoreWorker::ApprovedFile approvedFile;
+    std::string startingDirectory;
 };
 
 PackagePlugin resolvePackagePlugin(const char *devRoot, const std::string &name, const std::string &requestedPath) {
-    const auto hostPath = VFSContext::getDefault()->resolveSDCardHostPath(requestedPath);
+    std::string sdPath;
+    const auto hostPath = VFSContext::getDefault()->resolveSDCardHostPath(requestedPath, &sdPath);
     if (hostPath.empty())
         return {};
 
@@ -98,10 +100,20 @@ PackagePlugin resolvePackagePlugin(const char *devRoot, const std::string &name,
     const auto plugins = cJSON_GetObjectItemCaseSensitive(manifest.get(), "plugins");
     const auto hostPlugin = cJSON_GetObjectItemCaseSensitive(plugins, "windows-x64");
     const auto path = cJSON_GetObjectItemCaseSensitive(hostPlugin, "path");
+    const auto workingDirectory = cJSON_GetObjectItemCaseSensitive(hostPlugin, "sdWorkingDirectory");
     if (!cJSON_IsNumber(schema) || schema->valuedouble != 1 || !cJSON_IsString(core) || name != core->valuestring ||
         !cJSON_IsNumber(abi) || abi->valuedouble != AQPLUS_CORE_PLUGIN_ABI || !cJSON_IsString(path) ||
         strchr(path->valuestring, ':'))
         return {};
+
+    std::string startingDirectory;
+    if (workingDirectory) {
+        if (!cJSON_IsString(workingDirectory) || strcmp(workingDirectory->valuestring, "package") != 0)
+            return {};
+        const auto separator = sdPath.rfind('/');
+        if (separator != std::string::npos)
+            startingDirectory = sdPath.substr(0, separator);
+    }
 
     const auto relative = fs::u8path(path->valuestring);
     if (relative.has_root_path() || relative.extension() != ".dll")
@@ -116,7 +128,7 @@ PackagePlugin resolvePackagePlugin(const char *devRoot, const std::string &name,
         return {};
 
     if (devRoot)
-        return {dll, {}};
+        return {dll, {}, std::move(startingDirectory)};
 
     const auto coreHash = cJSON_GetObjectItemCaseSensitive(manifest.get(), "coreSha256");
     const auto launcher = cJSON_GetObjectItemCaseSensitive(manifest.get(), "launcher");
@@ -141,7 +153,7 @@ PackagePlugin resolvePackagePlugin(const char *devRoot, const std::string &name,
         return {};
 
     const auto verifiedDll = CoreWorker::verifyFile(dll, dllHash->valuestring);
-    return verifiedDll ? PackagePlugin{dll, verifiedDll} : PackagePlugin{};
+    return verifiedDll ? PackagePlugin{dll, verifiedDll, std::move(startingDirectory)} : PackagePlugin{};
 }
 #endif
 
@@ -224,7 +236,7 @@ std::shared_ptr<EmuState> loadCorePlugin(const std::string &name, const std::str
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "No eligible core package found for %s", name.c_str());
             return nullptr;
         }
-        auto state = startCoreWorker(package.dll);
+        auto state = startCoreWorker(package.dll, package.startingDirectory);
         if (!state)
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Cannot start the core worker for %s", name.c_str());
         return state;

@@ -403,3 +403,8 @@ VFS *getSDCardVFS() {
 void setSDCardPath(const std::string &basePath) {
     static_cast<SDCardVFS *>(getSDCardVFS())->setBasePath(basePath);
 }
+
+std::string getSDCardHostPath(const std::string &path) {
+    auto sd = static_cast<SDCardVFS *>(getSDCardVFS());
+    return sd->basePath.empty() ? std::string{} : sd->getFullPath(path);
+}

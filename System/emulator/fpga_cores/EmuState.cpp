@@ -2,7 +2,7 @@
 #include "FpgaCore.h"
 
 #ifndef AQPLUS_AQMS_PLUGIN
-std::shared_ptr<EmuState> loadCorePlugin(const std::string &name);
+std::shared_ptr<EmuState> loadCorePlugin(const std::string &name, const std::string &requestedPath);
 
 static std::shared_ptr<EmuState> curEmuState;
 
@@ -32,7 +32,7 @@ void EmuState::loadCore(const std::string &_name) {
 
         name = result.back();
         for (auto &ch : name) {
-            ch = tolower(ch);
+            ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
         }
     }
 
@@ -46,7 +46,7 @@ void EmuState::loadCore(const std::string &_name) {
     } else if (name == "aqua-8.core") {
         state = newAqua8EmuState();
     } else {
-        state = loadCorePlugin(name);
+        state = loadCorePlugin(name, _name);
     }
     std::atomic_store(&curEmuState, std::move(state));
 }

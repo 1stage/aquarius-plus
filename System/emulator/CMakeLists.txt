@@ -165,6 +165,31 @@ if (MSVC)
     target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/windows/SDL2-2.0.20/lib/x64/SDL2main.lib)
 endif()
 
+if (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+        fpga_cores/worker/Client.cpp
+        fpga_cores/worker/PackageApproval.cpp
+    )
+    target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE bcrypt crypt32)
+
+    set(AQPLUS_PLUGIN_APPROVAL_KEY "" CACHE FILEPATH "DER SubjectPublicKeyInfo for approved core packages")
+    if (AQPLUS_PLUGIN_APPROVAL_KEY)
+        file(SIZE "${AQPLUS_PLUGIN_APPROVAL_KEY}" keySize)
+        if (keySize EQUAL 0 OR keySize GREATER 8192)
+            message(FATAL_ERROR "The plugin approval public key must be a nonempty DER file of at most 8192 bytes")
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AQPLUS_PLUGIN_APPROVAL_KEY}")
+        file(READ "${AQPLUS_PLUGIN_APPROVAL_KEY}" keyHex HEX)
+        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1, " keyBytes "${keyHex}")
+        file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/CoreApprovalKey.inc" CONTENT "${keyBytes}\n")
+        target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+        target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE AQPLUS_HAS_PLUGIN_APPROVAL_KEY)
+    endif()
+
+    add_executable(aqplus-core-worker fpga_cores/worker/Main.cpp)
+    add_dependencies(${CMAKE_PROJECT_NAME} aqplus-core-worker)
+endif()
+
 option(AQPLUS_BUILD_AQMS_PLUGIN "Build the Windows AQMS example plugin" OFF)
 if (MSVC AND AQPLUS_BUILD_AQMS_PLUGIN)
     add_library(aqms-plugin MODULE

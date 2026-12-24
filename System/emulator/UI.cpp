@@ -23,6 +23,7 @@
 
 #include "lodepng.h"
 #include "FpgaCore.h"
+#include "DisplayOverlay/DisplayOverlay.h"
 
 extern "C" void app_main(void);
 
@@ -178,6 +179,15 @@ public:
         bool done = false;
         while (!done) {
             auto emuState = EmuState::get();
+            if (emuState) {
+                if (const auto error = emuState->coreFailure()) {
+                    const bool recovered = static_cast<bool>(FpgaCore::loadAqPlus());
+                    getDisplayOverlay()->reportCoreLoadError(
+                        std::string(error) + (recovered ? "\nReturned to built-in Aquarius+."
+                                                        : "\nBuilt-in Aquarius+ could not start."));
+                    emuState = EmuState::get();
+                }
+            }
 
             SDL_Event event;
             while (SDL_PollEvent(&event)) {

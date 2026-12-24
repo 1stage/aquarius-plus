@@ -30,6 +30,17 @@ The launcher fixture replaces an equal-length filename in the stock AQMS launche
 
 The test window shows **[TEST BUILD]**. The optional guest version override uses the numbered release format for guest compatibility checks. It is independent of the plugin ABI, and the release workflow can still supply the desktop and guest release version through *Version.cpp*.
 
+For a build configured with *AQPLUS_TEST_GUEST_VERSION=V1.8*, run these commands at the plusBASIC prompt:
+
+~~~basic
+PRINT VER$(0)
+IF VER(0)>=VER("V1.7") THEN PRINT "ACCEPTS V1.7"
+IF VER(0)=VER("V1.8") THEN PRINT "MATCHES V1.8"
+IF VER(0)<VER("V1.9") THEN PRINT "REQUIRES AN UPDATE FOR V1.9"
+~~~
+
+The first line should show `V1.8` and all three conditions should print their messages. CMake rejects the override in a build without *AQPLUS_MARK_TEST_BUILD* and rejects values with suffixes such as `V1.8-test`.
+
 ## Launch and recovery checks
 
 - **Launcher:** From Aquarius+ BASIC, enter the following as separate commands. The plugin should open the AQMS browser. Selecting a game uses **X**.
@@ -123,5 +134,5 @@ To reproduce the rejection checks, use separate copies of the signed folder. Del
 - Verified confirmation and switching with a long development label. Fixed an access violation in mouse reporting during a core transition.
 - Verified warm reset, cold reset, ESP restart, and restoration of the saved core after a full close and reopen.
 - Verified missing-DLL fallback. Verified the damaged-DLL overlay through AQX, saved startup, and the picker. After a failed picker selection, **Restart ESP** loaded the previously saved working plugin.
-- Verified the **[TEST BUILD]** title and the guest startup screen reporting **Aquarius+ System V1.8**. A separate plusBASIC version-gate regression suite is pending.
+- Verified the **[TEST BUILD]** title and the guest startup screen reporting **Aquarius+ System V1.8**. At runtime, plusBASIC returned `V1.8` for `VER$(0)` and evaluated minimum version checks correctly for `V1.7`, `V1.8`, and `V1.9`. Separate CMake checks rejected `V1.8-test` and a numeric override in a build without the test marker.
 - The hardware overlay and loader changes have not been built or exercised on a physical Aquarius+.

@@ -54,7 +54,12 @@ public:
         }
 
         // Create main window
-        window = SDL_CreateWindow("Aquarius+ emulator", config->wndPosX, config->wndPosY, config->wndWidth, config->wndHeight, SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_RESIZABLE);
+#ifdef AQPLUS_MARK_TEST_BUILD
+        const char *windowTitle = "Aquarius+ emulator [TEST BUILD]";
+#else
+        const char *windowTitle = "Aquarius+ emulator";
+#endif
+        window = SDL_CreateWindow(windowTitle, config->wndPosX, config->wndPosY, config->wndWidth, config->wndHeight, SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_RESIZABLE);
         if (window == nullptr) {
             fprintf(stderr, "SDL_CreateWindow Error: %s\n", SDL_GetError());
             SDL_Quit();
@@ -491,7 +496,8 @@ public:
                         (io.MouseDown[1] ? 2 : 0) |
                         (io.MouseDown[2] ? 4 : 0);
 
-                    FpgaCore::get()->mouseReport((int)pos.x, (int)pos.y, buttonMask, (int)io.MouseWheel, true);
+                    if (auto core = FpgaCore::get())
+                        core->mouseReport((int)pos.x, (int)pos.y, buttonMask, (int)io.MouseWheel, true);
                 }
             }
 

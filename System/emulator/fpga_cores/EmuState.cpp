@@ -1,16 +1,18 @@
 #include "EmuState.h"
 #include "FpgaCore.h"
 
+#ifndef AQPLUS_AQMS_PLUGIN
+std::shared_ptr<EmuState> loadCorePlugin(const std::string &name);
+
 static std::shared_ptr<EmuState> curEmuState;
 
 std::shared_ptr<EmuState> EmuState::get() {
-    return curEmuState;
+    return std::atomic_load(&curEmuState);
 }
 
 void EmuState::loadCore(const std::string &_name) {
-    if (curEmuState)
-        curEmuState->unloading();
-    curEmuState = nullptr;
+    if (auto previous = std::atomic_exchange(&curEmuState, std::shared_ptr<EmuState>{}))
+        previous->unloading();
 
     std::string name;
 
@@ -34,16 +36,22 @@ void EmuState::loadCore(const std::string &_name) {
         }
     }
 
+    std::shared_ptr<EmuState> state;
     if (name == "aqplus.core") {
-        curEmuState = newAqpEmuState();
+        state = newAqpEmuState();
     } else if (name == "aqms.core") {
-        curEmuState = newAqmsEmuState();
+        state = newAqmsEmuState();
     } else if (name == "aq32.core") {
-        curEmuState = newAq32EmuState();
+        state = newAq32EmuState();
     } else if (name == "aqua-8.core") {
-        curEmuState = newAqua8EmuState();
+        state = newAqua8EmuState();
+    } else {
+        state = loadCorePlugin(name);
     }
+    std::atomic_store(&curEmuState, std::move(state));
 }
+
+#endif
 
 void EmuState::renderOverlay(void *pixels, int pitch) {
     int w, h;
@@ -166,7 +174,9 @@ void EmuState::rxQueuePushData(const void *_p, size_t size) {
     }
 }
 
+#ifndef AQPLUS_AQMS_PLUGIN
 void esp_restart() {
     void loadStartupCore();
     loadStartupCore();
 }
+#endif

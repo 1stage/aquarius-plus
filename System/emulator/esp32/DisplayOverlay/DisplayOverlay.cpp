@@ -2,6 +2,9 @@
 #include "FPGA.h"
 #include "Menus.h"
 
+#include <atomic>
+#include <mutex>
+
 #ifndef EMULATOR
 extern const uint8_t ovlFontStart[] asm("_binary_ovl_font_chr_start");
 #else
@@ -14,7 +17,9 @@ public:
     Menu         *currentMenu    = nullptr;
     uint16_t      textBuf[1024];
     uint16_t      palette[16] = {0xF111, 0xFF11, 0xF1F1, 0xFFF1, 0xF22E, 0xFF1F, 0xF3CC, 0xFFFF, 0xFCCC, 0xF3BB, 0xFC2C, 0xF419, 0xFFF7, 0xF2D4, 0xFB22, 0x0333};
-    volatile bool doReinit    = false;
+    std::atomic<bool> doReinit{false};
+    std::mutex coreLoadErrorMutex;
+    std::string pendingCoreLoadError;
     bool          initialized = false;
 
     void init() override {
@@ -130,15 +135,27 @@ public:
         return doReinit;
     }
 
+    void reportCoreLoadError(std::string message) override {
+        std::lock_guard<std::mutex> lock(coreLoadErrorMutex);
+        pendingCoreLoadError = std::move(message);
+        reinit();
+    }
+
     void task() {
         while (1) {
-            doReinit = false;
+            std::string error;
+            {
+                std::lock_guard<std::mutex> lock(coreLoadErrorMutex);
+                doReinit = false;
+                error.swap(pendingCoreLoadError);
+            }
 
-            // Load font
             FPGA::instance()->setOverlayFont(ovlFontStart);
-
-            overlayVisible = false;
-            setVisible(overlayVisible);
+            setVisible(false);
+            if (!error.empty()) {
+                Menu::showCoreLoadError(error);
+                setVisible(false);
+            }
 
             while (!doReinit) {
                 CoreInfo coreInfo;

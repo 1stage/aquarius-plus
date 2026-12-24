@@ -1,6 +1,7 @@
 #include "Menu.h"
 #include "DisplayOverlay.h"
 #include "Keyboard.h"
+#include <algorithm>
 
 void Menu::draw() {
     auto ovl = getDisplayOverlay();
@@ -62,8 +63,12 @@ void Menu::draw() {
             continue;
 
         char str[40];
-        int  len = snprintf(str, sizeof(str), "%s", mi.name.c_str());
-        while (len < width - 2) {
+        const int rowWidth = std::clamp(width - 2, 0, static_cast<int>(sizeof(str)) - 1);
+        const int labelWidth = rowWidth - (mi.type == MenuItemType::subMenu && mi.onEnter ? 1 : 0);
+        int len = snprintf(str, sizeof(str), "%.*s", std::max(labelWidth, 0), mi.name.c_str());
+        if (labelWidth >= 3 && mi.name.size() > static_cast<size_t>(labelWidth))
+            memcpy(str + labelWidth - 3, "...", 3);
+        while (len < rowWidth) {
             str[len++] = ' ';
         }
         str[len] = 0;
@@ -75,19 +80,19 @@ void Menu::draw() {
             }
 
             case MenuItemType::percentage: {
-                if (mi.getter)
+                if (mi.getter && len >= 3)
                     snprintf(str + len - 3, 4, "%3d", mi.getter());
                 break;
             }
 
             case MenuItemType::onOff: {
-                if (mi.getter)
+                if (mi.getter && len >= 3)
                     snprintf(str + len - 3, 4, "%3s", mi.getter() ? "on" : "off");
                 break;
             }
 
             case MenuItemType::subMenu: {
-                if (mi.onEnter)
+                if (mi.onEnter && len > 0)
                     str[len - 1] = '>';
                 break;
             }
@@ -273,6 +278,99 @@ void Menu::drawMessage(const char *msg) {
 
     ovl->render();
     ovl->setVisible(true);
+}
+
+namespace {
+constexpr int overlayDialogWidth = 38;
+
+std::vector<std::string> wrapOverlayText(const std::string &text, size_t maxLines) {
+    constexpr size_t lineWidth = overlayDialogWidth - 2;
+    std::vector<std::string> lines;
+    size_t first = 0;
+    while (first < text.size() && lines.size() < maxLines) {
+        size_t end = first + std::min(lineWidth, text.size() - first);
+        const size_t newline = text.find('\n', first);
+        if (newline <= end) {
+            end = newline;
+        } else if (end < text.size()) {
+            const size_t space = text.rfind(' ', end);
+            if (space != std::string::npos && space > first)
+                end = space;
+        }
+        lines.emplace_back(text.substr(first, end - first));
+        first = text.find_first_not_of(" \r\n", end);
+    }
+    if (first < text.size()) {
+        lines.back().resize(std::min(lines.back().size(), lineWidth - 3));
+        lines.back() += "...";
+    }
+    return lines;
+}
+}
+
+void Menu::showCoreLoadError(const std::string &message) {
+    auto ovl = getDisplayOverlay();
+    auto keyboard = Keyboard::instance();
+    const auto lines = wrapOverlayText(message, 16);
+    const int height = static_cast<int>(lines.size()) + 6;
+    const int x = (40 - overlayDialogWidth) / 2;
+    const int y = (25 - height) / 2;
+    const auto normal = DisplayOverlay::makeAttr(colFg, colBg);
+    const auto selected = DisplayOverlay::makeAttr(colSelectedFg, colSelectedBg);
+
+    ovl->clearScreen();
+    ovl->drawBorder(x, y, overlayDialogWidth, height, colBorder, colBg);
+    ovl->drawStr(x + 1, y + 1, DisplayOverlay::makeAttr(colTitleFg, colBg), "Core load failed");
+    int row = y + 3;
+    for (const auto &line : lines)
+        ovl->drawStr(x + 1, row++, normal, line.c_str());
+    ovl->drawStr(x + 1, row + 1, selected, " Press Enter to continue ");
+    ovl->render();
+    ovl->setVisible(true);
+
+    while (!ovl->shouldReinit()) {
+        const int key = keyboard->getKey(pdMS_TO_TICKS(100));
+        if (key == CH_ENTER || key == CH_ESC || key == 0xFF)
+            return;
+    }
+}
+
+bool Menu::confirmCoreSwitch(const std::string &name) {
+    const auto lines = wrapOverlayText(name, 7);
+    auto ovl = getDisplayOverlay();
+    auto keyboard = Keyboard::instance();
+    const int height = static_cast<int>(lines.size()) + 8;
+    const int x = (40 - overlayDialogWidth) / 2;
+    const int y = (25 - height) / 2;
+    const auto normal = DisplayOverlay::makeAttr(colFg, colBg);
+    const auto selected = DisplayOverlay::makeAttr(colSelectedFg, colSelectedBg);
+    bool switchCore = false;
+
+    while (!ovl->shouldReinit() && ovl->isVisible()) {
+        ovl->clearScreen();
+        ovl->drawBorder(x, y, overlayDialogWidth, height, colBorder, colBg);
+        ovl->drawStr(x + 1, y + 1, DisplayOverlay::makeAttr(colTitleFg, colBg), "Switch active core?");
+        int row = y + 3;
+        for (const auto &line : lines)
+            ovl->drawStr(x + 1, row++, normal, line.c_str());
+        ovl->drawStr(x + 1, row++, normal, "This sets the startup core.");
+        ovl->drawStr(x + 1, row++, normal, "Unsaved work will be lost.");
+        row++;
+        ovl->drawStr(x + 2, row, switchCore ? normal : selected, " Cancel ");
+        ovl->drawStr(x + 13, row, switchCore ? selected : normal, " Switch Core ");
+        ovl->render();
+
+        switch (keyboard->getKey(pdMS_TO_TICKS(100))) {
+            case CH_LEFT: switchCore = false; break;
+            case CH_RIGHT: switchCore = true; break;
+            case CH_ENTER: return switchCore;
+            case CH_ESC: return false;
+            case 0xFF:
+                ovl->setVisible(false);
+                return false;
+        }
+    }
+    return false;
 }
 
 bool Menu::editString(const std::string &title, std::string &str, int maxLen, bool isPassword) {

@@ -1,3 +1,4 @@
+#include "DisplayOverlay/DisplayOverlay.h"
 #include "UartProtocol.h"
 
 #include <esp_ota_ops.h>
@@ -787,10 +788,12 @@ public:
         struct stat st;
         int         result = vc->stat(pathArg, &st);
         if (result < 0) {
+            getDisplayOverlay()->reportCoreLoadError(pathArg, "Cannot open the core file.", "The active core was not changed.");
             txWrite(result);
             return;
         }
         if ((st.st_mode & S_IFREG) == 0) {
+            getDisplayOverlay()->reportCoreLoadError(pathArg, "The selected path is not a core file.", "The active core was not changed.");
             txWrite(ERR_PARAM);
             return;
         }

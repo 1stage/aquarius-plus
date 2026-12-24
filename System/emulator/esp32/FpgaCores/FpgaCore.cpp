@@ -103,7 +103,7 @@ std::shared_ptr<FpgaCore> FpgaCore::loadCore(const char *path) {
 #ifdef EMULATOR
         const auto fallback = FpgaCore::loadAqPlus();
         getDisplayOverlay()->reportCoreLoadError(
-            path, "The plugin may be missing, damaged, or incompatible.",
+            path, "Package verification or core startup failed.",
             fallback ? "Returned to built-in Aquarius+." : "Built-in Aquarius+ could not start.");
 #else
         newCore = FpgaCore::loadAqPlus();

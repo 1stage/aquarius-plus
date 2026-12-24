@@ -136,6 +136,9 @@ public:
     int mkdir(const std::string &path);
     int chdir(const std::string &path);
     int stat(const std::string &path, struct stat *st);
+#ifdef EMULATOR
+    std::string resolveSDCardHostPath(const std::string &path);
+#endif
 
     std::pair<int, std::vector<uint8_t>> readFile(const std::string &path, bool zeroTerminate = false);
 
@@ -151,4 +154,5 @@ private:
 
 #ifdef EMULATOR
 void setSDCardPath(const std::string &basePath);
+std::string getSDCardHostPath(const std::string &path);
 #endif

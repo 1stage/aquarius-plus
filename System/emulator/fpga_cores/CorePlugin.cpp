@@ -1,13 +1,21 @@
 #include "EmuState.h"
 #include "CorePlugin.h"
 #include "UartProtocol.h"
+#include "VFS.h"
+#include "cJSON.h"
 
 #include <SDL.h>
+#include <algorithm>
 #include <filesystem>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#endif
+
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+#include "worker/PackageApproval.h"
+std::shared_ptr<EmuState> startCoreWorker(const std::filesystem::path &dll);
 #endif
 
 namespace {
@@ -26,6 +34,142 @@ struct UnloadModule {
 };
 
 using Module = std::unique_ptr<void, UnloadModule>;
+namespace fs = std::filesystem;
+
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+bool isWithin(const fs::path &directory, const fs::path &file) {
+    const auto ends = std::mismatch(directory.begin(), directory.end(), file.begin(), file.end());
+    return ends.first == directory.end() && ends.second != file.end();
+}
+
+struct PackagePlugin {
+    fs::path dll;
+    CoreWorker::ApprovedFile approvedFile;
+};
+
+PackagePlugin resolvePackagePlugin(const char *devRoot, const std::string &name, const std::string &requestedPath) {
+    const auto hostPath = VFSContext::getDefault()->resolveSDCardHostPath(requestedPath);
+    if (hostPath.empty())
+        return {};
+
+    std::error_code error;
+    const auto package = fs::canonical(fs::u8path(hostPath).parent_path(), error);
+    if (error)
+        return {};
+    if (devRoot) {
+        const auto configuredRoot = fs::u8path(devRoot);
+        if (!configuredRoot.is_absolute())
+            return {};
+        const auto allowedRoot = fs::canonical(configuredRoot, error);
+        if (error || (package != allowedRoot && !isWithin(allowedRoot, package)))
+            return {};
+    }
+
+    const auto emulatorDirectory = fs::canonical(package / "emulator", error);
+    if (error || !isWithin(package, emulatorDirectory))
+        return {};
+
+    const auto manifestPath = fs::canonical(emulatorDirectory / "plugin.json", error);
+    if (error || !isWithin(emulatorDirectory, manifestPath) || !fs::is_regular_file(manifestPath, error))
+        return {};
+
+    constexpr size_t maxManifestBytes = 16 * 1024;
+    std::array<char, maxManifestBytes + 1> data{};
+    std::ifstream input(manifestPath, std::ios::binary);
+    input.read(data.data(), data.size());
+    const auto bytes = input.gcount();
+    if (!input.eof() || input.bad() || bytes <= 0 || bytes > static_cast<std::streamsize>(maxManifestBytes) ||
+        std::find(data.data(), data.data() + bytes, '\0') != data.data() + bytes)
+        return {};
+
+    if (!devRoot) {
+        const auto signature = fs::canonical(emulatorDirectory / "plugin.sig", error);
+        if (error || !isWithin(emulatorDirectory, signature) || !fs::is_regular_file(signature, error) ||
+            !CoreWorker::verifyManifest({data.data(), static_cast<size_t>(bytes)}, signature))
+            return {};
+    }
+
+    std::unique_ptr<cJSON, decltype(&cJSON_Delete)> manifest(
+        cJSON_ParseWithLengthOpts(data.data(), static_cast<size_t>(bytes) + 1, nullptr, true),
+        cJSON_Delete);
+    const auto schema = cJSON_GetObjectItemCaseSensitive(manifest.get(), "schemaVersion");
+    const auto core = cJSON_GetObjectItemCaseSensitive(manifest.get(), "core");
+    const auto abi = cJSON_GetObjectItemCaseSensitive(manifest.get(), "pluginAbi");
+    const auto plugins = cJSON_GetObjectItemCaseSensitive(manifest.get(), "plugins");
+    const auto hostPlugin = cJSON_GetObjectItemCaseSensitive(plugins, "windows-x64");
+    const auto path = cJSON_GetObjectItemCaseSensitive(hostPlugin, "path");
+    if (!cJSON_IsNumber(schema) || schema->valuedouble != 1 || !cJSON_IsString(core) || name != core->valuestring ||
+        !cJSON_IsNumber(abi) || abi->valuedouble != AQPLUS_CORE_PLUGIN_ABI || !cJSON_IsString(path) ||
+        strchr(path->valuestring, ':'))
+        return {};
+
+    const auto relative = fs::u8path(path->valuestring);
+    if (relative.has_root_path() || relative.extension() != ".dll")
+        return {};
+    for (const auto &component : relative) {
+        if (component == ".." || component == ".")
+            return {};
+    }
+
+    const auto dll = fs::canonical(emulatorDirectory / relative, error);
+    if (error || !isWithin(emulatorDirectory, dll) || !fs::is_regular_file(dll, error))
+        return {};
+
+    if (devRoot)
+        return {dll, {}};
+
+    const auto coreHash = cJSON_GetObjectItemCaseSensitive(manifest.get(), "coreSha256");
+    const auto launcher = cJSON_GetObjectItemCaseSensitive(manifest.get(), "launcher");
+    const auto launcherHash = cJSON_GetObjectItemCaseSensitive(manifest.get(), "launcherSha256");
+    const auto dllHash = cJSON_GetObjectItemCaseSensitive(hostPlugin, "sha256");
+    if (!cJSON_IsString(coreHash) || !cJSON_IsString(launcher) || !cJSON_IsString(launcherHash) || !cJSON_IsString(dllHash) ||
+        strchr(launcher->valuestring, ':'))
+        return {};
+
+    const auto launcherName = fs::u8path(launcher->valuestring);
+    if (launcherName.filename() != launcherName || launcherName.extension() != ".aqx")
+        return {};
+
+    const auto launcherPath = fs::canonical(package / launcherName, error);
+    if (error || !isWithin(package, launcherPath) || !fs::is_regular_file(launcherPath, error))
+        return {};
+
+    const auto actualCore = fs::canonical(fs::u8path(hostPath), error);
+    if (error || !isWithin(package, actualCore) || !fs::is_regular_file(actualCore, error) ||
+        !CoreWorker::verifyFile(actualCore, coreHash->valuestring) ||
+        !CoreWorker::verifyFile(launcherPath, launcherHash->valuestring))
+        return {};
+
+    const auto verifiedDll = CoreWorker::verifyFile(dll, dllHash->valuestring);
+    return verifiedDll ? PackagePlugin{dll, verifiedDll} : PackagePlugin{};
+}
+#endif
+
+fs::path resolveLegacyPlugin(const std::string &name) {
+    const char *pluginDirectory = SDL_getenv("AQPLUS_EMU_PLUGIN_DIR");
+    if (!pluginDirectory || !*pluginDirectory)
+        return {};
+
+    const fs::path coreName(name);
+    if (coreName.filename() != coreName || coreName.extension() != ".core")
+        return {};
+
+    const auto directory = fs::u8path(pluginDirectory);
+    if (!directory.is_absolute()) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "AQPLUS_EMU_PLUGIN_DIR must be absolute");
+        return {};
+    }
+
+    auto path = directory / coreName.stem();
+#if defined(_WIN32)
+    path += ".dll";
+#elif defined(__APPLE__)
+    path += ".dylib";
+#else
+    path += ".so";
+#endif
+    return path;
+}
 
 Module openPluginModule(const std::filesystem::path &path) {
     const auto filename = path.u8string();
@@ -69,30 +213,26 @@ private:
 };
 }
 
-std::shared_ptr<EmuState> loadCorePlugin(const std::string &name) {
-    const char *pluginDirectory = SDL_getenv("AQPLUS_EMU_PLUGIN_DIR");
-    if (!pluginDirectory || !*pluginDirectory)
-        return nullptr;
-
-    // Resolve plugins only within the explicitly configured desktop directory.
-    const std::filesystem::path coreName(name);
-    if (coreName.filename() != coreName || coreName.extension() != ".core")
-        return nullptr;
-
-    auto directory = std::filesystem::u8path(pluginDirectory);
-    if (!directory.is_absolute()) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "AQPLUS_EMU_PLUGIN_DIR must be absolute");
-        return nullptr;
+std::shared_ptr<EmuState> loadCorePlugin(const std::string &name, const std::string &requestedPath) {
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+    const char *packageRoot = SDL_getenv("AQPLUS_EMU_PACKAGE_ROOT");
+    const char *legacyRoot = SDL_getenv("AQPLUS_EMU_PLUGIN_DIR");
+    if ((packageRoot && *packageRoot) || !legacyRoot || !*legacyRoot) {
+        // Explicit developer roots permit unsigned test packages. Normal launches require approval.
+        const auto package = resolvePackagePlugin(packageRoot && *packageRoot ? packageRoot : nullptr, name, requestedPath);
+        if (package.dll.empty()) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "No eligible core package found for %s", name.c_str());
+            return nullptr;
+        }
+        auto state = startCoreWorker(package.dll);
+        if (!state)
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Cannot start the core worker for %s", name.c_str());
+        return state;
     }
-
-    auto path = directory / coreName.stem();
-#if defined(_WIN32)
-    path += ".dll";
-#elif defined(__APPLE__)
-    path += ".dylib";
-#else
-    path += ".so";
 #endif
+    const auto path = resolveLegacyPlugin(name);
+    if (path.empty())
+        return nullptr;
 
     auto module = openPluginModule(path);
     if (!module) {

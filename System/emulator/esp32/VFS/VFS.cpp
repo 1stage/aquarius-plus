@@ -423,6 +423,14 @@ int VFSContext::chdir(const std::string &pathArg) {
     return result;
 }
 
+#ifdef EMULATOR
+std::string VFSContext::resolveSDCardHostPath(const std::string &pathArg) {
+    VFS *vfs;
+    auto path = resolvePath(pathArg, &vfs);
+    return vfs == getSDCardVFS() ? getSDCardHostPath(path) : std::string{};
+}
+#endif
+
 int VFSContext::stat(const std::string &pathArg, struct stat *st) {
     VFS *vfs  = nullptr;
     auto path = resolvePath(pathArg, &vfs);

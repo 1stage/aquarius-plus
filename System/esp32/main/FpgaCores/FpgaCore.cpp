@@ -4,6 +4,7 @@
 #include "DisplayOverlay/DisplayOverlay.h"
 #include "Keyboard.h"
 #include "VFS.h"
+#include <limits>
 
 static const char *TAG = "FpgaCore";
 
@@ -48,41 +49,49 @@ std::shared_ptr<FpgaCore> FpgaCore::load(const void *data, size_t length) {
 }
 
 std::shared_ptr<FpgaCore> FpgaCore::loadCore(const char *path) {
-    auto        vc = VFSContext::getDefault();
+    auto vc = VFSContext::getDefault();
     struct stat st;
     int         result = vc->stat(path, &st);
     if (result < 0 || (st.st_mode & S_IFREG) == 0) {
+        getDisplayOverlay()->reportCoreLoadError(path, "Cannot open the core file.", "The active core was not changed.");
         return nullptr;
     }
 
-    void *buf = malloc(st.st_size);
-    if (buf == nullptr) {
-        printf("Insufficient memory to allocate buffer for bitstream!\n");
+    if (st.st_size <= 0 || st.st_size > (std::numeric_limits<int>::max)()) {
+        getDisplayOverlay()->reportCoreLoadError(path, "The core file is empty or too large.", "The active core was not changed.");
+        return nullptr;
+    }
+
+    std::unique_ptr<void, decltype(&free)> buf(malloc(st.st_size), free);
+    if (!buf) {
+        getDisplayOverlay()->reportCoreLoadError(path, "Not enough memory to read the core.", "The active core was not changed.");
         return nullptr;
     }
 
     int fd = vc->open(FO_RDONLY, path);
     if (fd < 0) {
+        getDisplayOverlay()->reportCoreLoadError(path, "Cannot read the core file.", "The active core was not changed.");
         return nullptr;
     }
-    vc->read(fd, st.st_size, buf);
+    const int bytesRead = vc->read(fd, st.st_size, buf.get());
     vc->close(fd);
+    if (bytesRead != st.st_size) {
+        getDisplayOverlay()->reportCoreLoadError(path, "The core file could not be read in full.", "The active core was not changed.");
+        return nullptr;
+    }
 
     printf("Loading bitstream: %s (%u bytes)\n", path, (unsigned)st.st_size);
 
-#ifdef EMULATOR
-    auto newCore = FpgaCore::load(path, st.st_size);
-#else
-    auto newCore = FpgaCore::load(buf, st.st_size);
-#endif
+    auto newCore = FpgaCore::load(buf.get(), st.st_size);
     if (!newCore) {
         printf("Failed! Loading default bitstream\n");
 
         // Restore Aq+ firmware
-        newCore = FpgaCore::loadAqPlus();
+        const auto fallback = FpgaCore::loadAqPlus();
+        getDisplayOverlay()->reportCoreLoadError(
+            path, "The FPGA core did not initialize.",
+            fallback ? "Returned to built-in Aquarius+." : "Built-in Aquarius+ could not start.");
     }
-    free(buf);
-
     vc->closeAll();
 
     return newCore;

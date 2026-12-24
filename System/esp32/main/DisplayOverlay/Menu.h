@@ -59,6 +59,8 @@ public:
     void setExitMenu() { exitMenu = true; }
 
     static void drawMessage(const char *msg);
+    static void showCoreLoadError(const std::string &message);
+    static bool confirmCoreSwitch(const std::string &name);
     bool        editString(const std::string &title, std::string &value, int maxLen, bool isPassword = false);
 
     int getHeight() {

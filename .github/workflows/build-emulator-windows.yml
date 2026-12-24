@@ -25,13 +25,14 @@ jobs:
         run: |
           $VERSION=git describe
           echo "const char *versionStr = ""$VERSION"";" > System\emulator\Version.cpp
-          cmake -DCMAKE_BUILD_TYPE=Release -S System\emulator -B System\emulator\build
+          cmake -DCMAKE_BUILD_TYPE=Release -A x64 -S System\emulator -B System\emulator\build
           cmake --build System\emulator\build --config Release
       - name: Creating release directory structure for portable version
         run: |
           $VERSION=git describe
           mkdir System\emulator\build\Release\AquariusPlusEmu
           copy System\emulator\build\Release\aqplus-emu.exe System\emulator\build\Release\AquariusPlusEmu\
+          copy System\emulator\build\Release\aqplus-core-worker.exe System\emulator\build\Release\AquariusPlusEmu\
           copy System\emulator\windows\SDL2-2.0.20\lib\x64\SDL2.dll System\emulator\build\Release\AquariusPlusEmu\
           xcopy /E /I EndUser\sdcard System\emulator\build\Release\AquariusPlusEmu\sdcard
           cd System\emulator\build\Release

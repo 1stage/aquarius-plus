@@ -52,6 +52,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     lib/Common.cpp
     
     fpga_cores/EmuState.cpp
+    fpga_cores/CorePlugin.cpp
     fpga_cores/Z80Core.cpp
     fpga_cores/AssemblyListing.cpp
     fpga_cores/AY8910.cpp
@@ -110,6 +111,20 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE EMULATOR)
 
+option(AQPLUS_MARK_TEST_BUILD "Mark the emulator window as a test build" OFF)
+if (AQPLUS_MARK_TEST_BUILD)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE AQPLUS_MARK_TEST_BUILD)
+endif()
+
+set(AQPLUS_TEST_GUEST_VERSION "" CACHE STRING "Guest version override for a local test build")
+if (NOT AQPLUS_TEST_GUEST_VERSION STREQUAL "")
+    if (NOT AQPLUS_MARK_TEST_BUILD OR NOT AQPLUS_TEST_GUEST_VERSION MATCHES "^V[0-9]+\\.[0-9]+$")
+        message(FATAL_ERROR "AQPLUS_TEST_GUEST_VERSION requires a test build and a numeric version such as V1.8")
+    endif()
+    set_property(SOURCE Version.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        AQPLUS_TEST_GUEST_VERSION="${AQPLUS_TEST_GUEST_VERSION}")
+endif()
+
 if (LINUX)
     find_package(PkgConfig)
     target_compile_options(${CMAKE_PROJECT_NAME} PRIVATE -Wall -Wextra -Wpedantic -Wno-psabi -Wno-unused-parameter)
@@ -148,4 +163,28 @@ if (MSVC)
     target_link_options(${CMAKE_PROJECT_NAME} PRIVATE /SUBSYSTEM:WINDOWS)
     target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/windows/SDL2-2.0.20/lib/x64/SDL2.lib)
     target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/windows/SDL2-2.0.20/lib/x64/SDL2main.lib)
+endif()
+
+option(AQPLUS_BUILD_AQMS_PLUGIN "Build the Windows AQMS example plugin" OFF)
+if (MSVC AND AQPLUS_BUILD_AQMS_PLUGIN)
+    add_library(aqms-plugin MODULE
+        fpga_cores/EmuState.cpp
+        fpga_cores/aqms/AqmsEmuState.cpp
+        fpga_cores/aqms/VDP.cpp
+        fpga_cores/Z80Core.cpp
+        fpga_cores/AssemblyListing.cpp
+        fpga_cores/SN76489.cpp
+        external/cjson/cJSON.c
+        external/imgui/imgui.cpp
+        external/imgui/imgui_draw.cpp
+        external/imgui/imgui_tables.cpp
+        external/imgui/imgui_widgets.cpp
+        external/libz80/z80.c
+        external/tinyfiledialogs/tinyfiledialogs.cpp
+    )
+    set_target_properties(aqms-plugin PROPERTIES OUTPUT_NAME aqpd)
+    target_compile_definitions(aqms-plugin PRIVATE EMULATOR AQPLUS_AQMS_PLUGIN)
+    target_include_directories(aqms-plugin PRIVATE
+        $<TARGET_PROPERTY:aqplus-emu,INCLUDE_DIRECTORIES>
+    )
 endif()

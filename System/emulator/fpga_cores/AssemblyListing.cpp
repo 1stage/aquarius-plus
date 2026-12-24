@@ -19,10 +19,12 @@ static inline void trim(std::string &s) {
 }
 
 AssemblyListing::AssemblyListing() {
+#ifndef AQPLUS_AQMS_PLUGIN
     auto cfgPath = Config::instance()->asmListingPath;
     if (!cfgPath.empty()) {
         load(cfgPath);
     }
+#endif
 }
 
 void AssemblyListing::load(const std::string &_path) {
@@ -181,7 +183,9 @@ void AssemblyListing::load(const std::string &_path) {
             l.file = mainFileName;
         }
 
+#ifndef AQPLUS_AQMS_PLUGIN
         Config::instance()->asmListingPath = path;
+#endif
 
     } catch (...) {
         clear();
@@ -191,7 +195,9 @@ void AssemblyListing::load(const std::string &_path) {
 void AssemblyListing::clear() {
     lines.clear();
     path.clear();
+#ifndef AQPLUS_AQMS_PLUGIN
     Config::instance()->asmListingPath.clear();
+#endif
     symbolsAddrStr.clear();
     symbolsStrAddr.clear();
 }

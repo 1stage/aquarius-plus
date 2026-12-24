@@ -7,6 +7,8 @@
 
 class EmuState {
 public:
+    virtual ~EmuState() = default;
+
     static std::shared_ptr<EmuState> get();
     static void                      loadCore(const std::string &name);
 

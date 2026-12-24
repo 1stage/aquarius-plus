@@ -11,7 +11,7 @@ static inline std::string toUpper(std::string s) {
 #endif
 #endif
 
-VFSContext::VFSContext() {
+VFSContext::VFSContext(bool workerOnly) : workerOnly(workerOnly) {
     for (int i = 0; i < MAX_FDS; i++) {
         fdVfs[i] = nullptr;
         fds[i]   = 0;
@@ -24,6 +24,10 @@ VFSContext::VFSContext() {
 
 std::string VFSContext::resolvePath(std::string path, VFS **vfs, std::string *wildCard) {
     *vfs = getSDCardVFS();
+    if (workerOnly && path.find(':') != std::string::npos) {
+        *vfs = nullptr;
+        return {};
+    }
 
     if (startsWith(path, "http://") || startsWith(path, "https://")) {
         *vfs = getHttpVFS();
@@ -107,6 +111,10 @@ std::string VFSContext::resolvePath(std::string path, VFS **vfs, std::string *wi
         if (!result.empty())
             result += '/';
         result += part;
+    }
+    if (workerOnly && !isWorkerSDPathAllowed(result)) {
+        *vfs = nullptr;
+        return {};
     }
     return result;
 }

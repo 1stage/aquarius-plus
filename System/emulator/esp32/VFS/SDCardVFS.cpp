@@ -1,4 +1,7 @@
 #include "VFS.h"
+#include <atomic>
+#include <filesystem>
+#include <string_view>
 
 #ifndef _WIN32
 #include <sys/types.h>
@@ -8,7 +11,12 @@
 #else
 #include <io.h>
 #include <time.h>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 #endif
+
+static std::atomic<unsigned> sdCardMountGeneration{0};
 
 #define MAX_FDS (10)
 
@@ -402,9 +410,87 @@ VFS *getSDCardVFS() {
 
 void setSDCardPath(const std::string &basePath) {
     static_cast<SDCardVFS *>(getSDCardVFS())->setBasePath(basePath);
+    ++sdCardMountGeneration;
 }
 
 std::string getSDCardHostPath(const std::string &path) {
     auto sd = static_cast<SDCardVFS *>(getSDCardVFS());
     return sd->basePath.empty() ? std::string{} : sd->getFullPath(path);
+}
+
+unsigned getSDCardMountGeneration() {
+    return sdCardMountGeneration.load();
+}
+
+#ifdef _WIN32
+static bool workerPathComponentAllowed(const std::filesystem::path &path, bool allowMissing) {
+    const auto attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        const auto error = GetLastError();
+        return allowMissing && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND);
+    }
+    constexpr DWORD requiresRecall = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN |
+                                     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    if (attributes & requiresRecall)
+        return false;
+    if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0)
+        return true;
+
+    // Locally available cloud files keep their cloud tag even after download.
+    // Other reparse points may redirect a brokered request outside the SD card.
+    WIN32_FIND_DATAW entry{};
+    const auto find = FindFirstFileW(path.c_str(), &entry);
+    if (find == INVALID_HANDLE_VALUE)
+        return false;
+    FindClose(find);
+    return (entry.dwReserved0 & ~IO_REPARSE_TAG_CLOUD_MASK) == IO_REPARSE_TAG_CLOUD &&
+           (entry.dwFileAttributes & requiresRecall) == 0;
+}
+#endif
+
+bool isWorkerSDPathAllowed(const std::string &path) {
+#ifdef _WIN32
+    namespace fs = std::filesystem;
+    const auto root = fs::path(getSDCardHostPath(""));
+    if (!root.is_absolute())
+        return false;
+
+    const auto driveType = GetDriveTypeW(root.root_path().c_str());
+    if (driveType != DRIVE_FIXED && driveType != DRIVE_REMOVABLE && driveType != DRIVE_CDROM && driveType != DRIVE_RAMDISK)
+        return false;
+
+    // Inspect each component before going deeper so a reparse point cannot
+    // send the full-trust host outside the mounted SD card or onto a share.
+    auto item = root.root_path();
+    for (const auto &component : root.relative_path()) {
+        item /= component;
+        if (!workerPathComponentAllowed(item, false))
+            return false;
+    }
+    for (const auto &component : fs::path(path)) {
+        const auto &name = component.native();
+        if (name.empty() || name.back() == L' ' || name.back() == L'.' ||
+            name.find_first_of(L"<>:\"|?*") != std::wstring::npos ||
+            std::wstring_view(name).find_first_of(L"\r\n\t") != std::wstring_view::npos)
+            return false;
+        auto stem = name.substr(0, name.find(L'.'));
+        while (!stem.empty() && stem.back() == L' ')
+            stem.pop_back();
+        for (auto &ch : stem) {
+            if (ch >= L'a' && ch <= L'z')
+                ch -= L'a' - L'A';
+        }
+        if (stem == L"CON" || stem == L"PRN" || stem == L"AUX" || stem == L"NUL" || stem == L"CONIN$" ||
+            stem == L"CONOUT$" || stem == L"CLOCK$" ||
+            (stem.size() == 4 && (stem.compare(0, 3, L"COM") == 0 || stem.compare(0, 3, L"LPT") == 0) &&
+             std::wstring_view(L"0123456789\u00b9\u00b2\u00b3").find(stem[3]) != std::wstring_view::npos))
+            return false;
+        item /= component;
+        if (!workerPathComponentAllowed(item, true))
+            return false;
+    }
+    return true;
+#else
+    return false;
+#endif
 }

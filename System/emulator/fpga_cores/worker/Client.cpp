@@ -1,15 +1,13 @@
 #include "EmuState.h"
 #include "UartProtocol.h"
 #include "Protocol.h"
+#include "Sandbox.h"
 
 #include <SDL.h>
 #include <atomic>
 #include <cstddef>
 #include <filesystem>
 #include <type_traits>
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
 
 namespace {
 using namespace CoreWorker;
@@ -25,6 +23,11 @@ using View = std::unique_ptr<Channel, UnmapViewDeleter>;
 
 enum class Failure { none, exited, timedOut, rejected };
 
+bool startupFailure(const char *stage, DWORD code) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Core worker %s failed (0x%08lx)", stage, static_cast<unsigned long>(code));
+    return false;
+}
+
 class WorkerEmuState final : public EmuState {
 public:
     ~WorkerEmuState() override {
@@ -35,6 +38,8 @@ public:
         }
         // Closing the job also ends a worker stuck in its destructor.
         job.reset();
+        if (process)
+            WaitForSingleObject(process.get(), 1000);
     }
 
     bool start(const std::filesystem::path &dll) {
@@ -52,39 +57,51 @@ public:
         channel->version = protocolVersion;
 
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+        limits.BasicLimitInformation.ActiveProcessLimit = 1;
         if (!SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
             return false;
 
         std::unique_ptr<char, decltype(&SDL_free)> basePath(SDL_GetBasePath(), SDL_free);
         if (!basePath)
             return false;
-        const auto exe = std::filesystem::u8path(basePath.get()) / L"aqplus-core-worker.exe";
+        if (!sandbox.prepare(std::filesystem::u8path(basePath.get()) / L"aqplus-core-worker.exe", dll))
+            return startupFailure("AppContainer profile or staging", GetLastError());
+        const auto &exe = sandbox.executable();
+        auto environment = sandbox.environment();
+        if (environment.empty())
+            return false;
         std::wstring args = L"\"" + exe.wstring() + L"\"";
         HANDLE handles[] = {mapping.get(), requestEvent.get(), responseEvent.get()};
         for (auto handle : handles)
             args += L" " + std::to_wstring(reinterpret_cast<uintptr_t>(handle));
-        args += L" \"" + dll.wstring() + L"\"";
+        args += L" \"" + sandbox.plugin().wstring() + L"\"";
 
+        constexpr DWORD attributeCount = 2;
         SIZE_T size = 0;
-        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        InitializeProcThreadAttributeList(nullptr, attributeCount, 0, &size);
         std::vector<std::max_align_t> attributeStorage((size + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t));
         auto attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributeStorage.data());
-        if (!InitializeProcThreadAttributeList(attributes, 1, 0, &size))
+        if (!InitializeProcThreadAttributeList(attributes, attributeCount, 0, &size))
             return false;
         std::unique_ptr<std::remove_pointer_t<LPPROC_THREAD_ATTRIBUTE_LIST>, decltype(&DeleteProcThreadAttributeList)>
             attributeList(attributes, DeleteProcThreadAttributeList);
         if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, sizeof(handles), nullptr, nullptr))
             return false;
+        auto capabilities = sandbox.capabilities();
+        if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                                       &capabilities, sizeof(capabilities), nullptr, nullptr))
+            return startupFailure("AppContainer attribute", GetLastError());
 
         STARTUPINFOEXW startup{};
         startup.StartupInfo.cb = sizeof(startup);
         startup.lpAttributeList = attributes;
         PROCESS_INFORMATION child{};
         if (!CreateProcessW(exe.c_str(), args.data(), nullptr, nullptr, TRUE,
-                            CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
+                            CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                            environment.data(), sandbox.directory().c_str(),
                             &startup.StartupInfo, &child))
-            return false;
+            return startupFailure("CreateProcess", GetLastError());
 
         process.reset(child.hProcess);
         Handle thread(child.hThread);
@@ -94,7 +111,12 @@ public:
             return false;
         }
 
-        return awaitReply(5000);
+        if (!awaitReply(5000)) {
+            DWORD code = 0;
+            GetExitCodeProcess(process.get(), &code);
+            return startupFailure("initial handshake", code);
+        }
+        return true;
     }
 
     const char *coreFailure() const override {
@@ -185,6 +207,8 @@ public:
     void dbgWindows() override {}
 
 private:
+    Sandbox sandbox;
+    std::unique_ptr<UartProtocol> uart = UartProtocol::createForCoreWorker();
     Handle mapping, requestEvent, responseEvent, process, job;
     View channel;
     std::mutex transportMutex;
@@ -215,12 +239,10 @@ private:
                 case Response::complete:
                     return true;
                 case Response::uartRead: {
-                    auto uart = UartProtocol::instance();
                     channel->uartValue = channel->uartControl ? uart->readCtrl() : uart->readData();
                     break;
                 }
                 case Response::uartWrite: {
-                    auto uart = UartProtocol::instance();
                     if (channel->uartControl)
                         uart->writeCtrl(channel->uartValue);
                     else

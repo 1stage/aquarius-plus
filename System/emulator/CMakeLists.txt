@@ -169,8 +169,9 @@ if (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         fpga_cores/worker/Client.cpp
         fpga_cores/worker/PackageApproval.cpp
+        fpga_cores/worker/Sandbox.cpp
     )
-    target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE bcrypt crypt32)
+    target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE bcrypt crypt32 advapi32 ole32 userenv)
 
     set(AQPLUS_PLUGIN_APPROVAL_KEY "" CACHE FILEPATH "DER SubjectPublicKeyInfo for approved core packages")
     if (AQPLUS_PLUGIN_APPROVAL_KEY)
@@ -187,6 +188,7 @@ if (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     endif()
 
     add_executable(aqplus-core-worker fpga_cores/worker/Main.cpp)
+    target_link_libraries(aqplus-core-worker PRIVATE advapi32)
     add_dependencies(${CMAKE_PROJECT_NAME} aqplus-core-worker)
 endif()
 

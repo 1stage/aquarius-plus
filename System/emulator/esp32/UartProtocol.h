@@ -35,7 +35,9 @@ enum {
 
 class UartProtocol {
 public:
+    virtual ~UartProtocol() = default;
     static UartProtocol *instance();
+    static std::unique_ptr<UartProtocol> createForCoreWorker();
 
     virtual void init()                         = 0;
     virtual void setBaudrate(unsigned baudrate) = 0;

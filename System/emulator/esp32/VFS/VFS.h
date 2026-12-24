@@ -94,7 +94,7 @@ VFS *getTcpVFS();
 
 class VFSContext {
 public:
-    VFSContext();
+    explicit VFSContext(bool workerOnly = false);
 
     static VFSContext *getDefault();
     std::string        getCurrentPath() { return currentPath; }
@@ -146,6 +146,7 @@ private:
     std::string resolvePath(std::string path, VFS **vfs, std::string *wildCard = nullptr);
 
     std::string currentPath;
+    bool        workerOnly;
     VFS        *fdVfs[MAX_FDS];
     uint8_t     fds[MAX_FDS];
     DirEnumCtx  deCtxs[MAX_DDS];
@@ -155,4 +156,6 @@ private:
 #ifdef EMULATOR
 void setSDCardPath(const std::string &basePath);
 std::string getSDCardHostPath(const std::string &path);
+bool isWorkerSDPathAllowed(const std::string &path);
+unsigned getSDCardMountGeneration();
 #endif

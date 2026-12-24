@@ -79,10 +79,21 @@ HANDLE readHandle(const wchar_t *value) {
     const auto number = wcstoull(value, &end, 10);
     return end != value && *end == '\0' ? reinterpret_cast<HANDLE>(static_cast<uintptr_t>(number)) : nullptr;
 }
+
+bool isAppContainer() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return false;
+    DWORD value = 0;
+    DWORD size = 0;
+    const bool ok = GetTokenInformation(token, TokenIsAppContainer, &value, sizeof(value), &size) && value != 0;
+    CloseHandle(token);
+    return ok;
+}
 }
 
 int wmain(int argc, wchar_t *argv[]) {
-    if (argc != 5)
+    if (argc != 5 || !isAppContainer())
         return 1;
 
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);

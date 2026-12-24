@@ -53,8 +53,21 @@ public:
     uint8_t     rxBuf[16 + 0x10000];
     int         rxBufIdx = -1;
     const char *newPath  = nullptr;
+    std::unique_ptr<VFSContext> workerVfs;
+    unsigned mountGeneration = 0;
 
-    UartProtocolInt() {
+    explicit UartProtocolInt(bool worker = false) {
+        if (worker)
+            workerVfs = std::make_unique<VFSContext>(true);
+    }
+
+    ~UartProtocolInt() override {
+        if (workerVfs)
+            workerVfs->closeAll();
+    }
+
+    VFSContext *vfsContext() {
+        return workerVfs ? workerVfs.get() : VFSContext::getDefault();
     }
 
     void init() override {
@@ -105,7 +118,15 @@ public:
 
     void writeCtrl(uint8_t data) override {
         if (data & 0x80) {
+            if (workerVfs) {
+                const auto current = getSDCardMountGeneration();
+                if (current != mountGeneration) {
+                    workerVfs->reset();
+                    mountGeneration = current;
+                }
+            }
             rxBufIdx = 0;
+            newPath = nullptr;
         }
     }
 
@@ -253,10 +274,9 @@ public:
     }
 
     void receivedByte(uint8_t data) {
-        rxBuf[rxBufIdx] = data;
-        if (rxBufIdx < (int)sizeof(rxBuf) - 1) {
-            rxBufIdx++;
-        }
+        if (rxBufIdx < 0 || rxBufIdx >= static_cast<int>(sizeof(rxBuf)))
+            return;
+        rxBuf[rxBufIdx++] = data;
         // ESP_LOG_BUFFER_HEXDUMP(TAG, rxBuf, rxBufIdx, ESP_LOG_INFO);
 
         switch (rxBuf[0]) {
@@ -486,6 +506,11 @@ public:
                 break;
             }
             default: {
+                if (workerVfs) {
+                    txWrite(ERR_PARAM);
+                    rxBufIdx = 0;
+                    break;
+                }
                 int result = -1;
 
                 auto core = FpgaCore::get();
@@ -507,7 +532,7 @@ public:
 
     void cmdReset() {
         DBGF("RESET()");
-        VFSContext::getDefault()->reset();
+        vfsContext()->reset();
     }
     void cmdVersion() {
         DBGF("VERSION()");
@@ -587,19 +612,19 @@ public:
     void cmdOpen(uint8_t flags, const char *pathArg) {
         DBGF("OPEN(flags=0x%02X, path='%s')", flags, pathArg);
         txStart();
-        int result = VFSContext::getDefault()->open(flags, pathArg);
+        int result = vfsContext()->open(flags, pathArg);
         txWrite(result);
     }
     void cmdClose(uint8_t fd) {
         DBGF("CLOSE(fd=%u)", fd);
         txStart();
-        int result = VFSContext::getDefault()->close(fd);
+        int result = vfsContext()->close(fd);
         txWrite(result);
     }
     void cmdRead(uint8_t fd, uint16_t size) {
         DBGF("READ(fd=%u, size=%u)", fd, size);
         txStart();
-        int result = VFSContext::getDefault()->read(fd, size, rxBuf);
+        int result = vfsContext()->read(fd, size, rxBuf);
         if (result < 0) {
             txWrite(result);
         } else {
@@ -612,7 +637,7 @@ public:
     void cmdReadLine(uint8_t fd, uint16_t size) {
         DBGF("READLINE(fd=%u, size=%u)", fd, size);
         txStart();
-        int result = VFSContext::getDefault()->readline(fd, size, rxBuf);
+        int result = vfsContext()->readline(fd, size, rxBuf);
         if (result < 0) {
             txWrite(result);
         } else {
@@ -630,7 +655,7 @@ public:
     void cmdWrite(uint8_t fd, uint16_t size, const void *data) {
         DBGF("WRITE(fd=%u, size=%u, data=...)", fd, size);
         txStart();
-        int result = VFSContext::getDefault()->write(fd, size, data);
+        int result = vfsContext()->write(fd, size, data);
         if (result < 0) {
             txWrite(result);
         } else {
@@ -642,13 +667,13 @@ public:
     void cmdSeek(uint8_t fd, uint32_t offset) {
         DBGF("SEEK(fd=%u, offset=%u)", fd, (unsigned)offset);
         txStart();
-        int result = VFSContext::getDefault()->seek(fd, offset);
+        int result = vfsContext()->seek(fd, offset);
         txWrite(result);
     }
     void cmdLSeek(uint8_t fd, int offset, int whence) {
         DBGF("LSEEK(fd=%u, offset=%d, whence=%d)", fd, offset, whence);
         txStart();
-        int result = VFSContext::getDefault()->lseek(fd, offset, whence);
+        int result = vfsContext()->lseek(fd, offset, whence);
         if (result < 0) {
             txWrite(result);
         } else {
@@ -662,7 +687,7 @@ public:
     void cmdTell(uint8_t fd) {
         DBGF("TELL(fd=%u)", fd);
         txStart();
-        int result = VFSContext::getDefault()->tell(fd);
+        int result = vfsContext()->tell(fd);
         if (result < 0) {
             txWrite(result);
         } else {
@@ -676,20 +701,20 @@ public:
     void cmdOpenDirExt(const char *pathArg, uint8_t flags, uint16_t skipCount) {
         DBGF("OPENDIREXT(path='%s', flags=0x%02X, skipCount=%u)", pathArg, flags, skipCount);
         txStart();
-        int result = VFSContext::getDefault()->openDirExt(pathArg, flags, skipCount);
+        int result = vfsContext()->openDirExt(pathArg, flags, skipCount);
         txWrite(result);
     }
     void cmdCloseDir(uint8_t dd) {
         DBGF("CLOSEDIR(dd=%u)", dd);
         txStart();
-        int result = VFSContext::getDefault()->closeDir(dd);
+        int result = vfsContext()->closeDir(dd);
         txWrite(result);
     }
     void cmdReadDir(uint8_t dd) {
         DBGF("READDIR(dd=%u)", dd);
         txStart();
         DirEnumEntry de;
-        int          result = VFSContext::getDefault()->readDir(dd, &de);
+        int          result = vfsContext()->readDir(dd, &de);
         if (result < 0) {
             txWrite(result);
             return;
@@ -711,32 +736,32 @@ public:
     void cmdDelete(const char *pathArg) {
         DBGF("DELETE(path='%s')", pathArg);
         txStart();
-        int result = VFSContext::getDefault()->delete_(pathArg);
+        int result = vfsContext()->delete_(pathArg);
         txWrite(result);
     }
     void cmdRename(const char *oldArg, const char *newArg) {
         DBGF("RENAME(old='%s', new='%s')", oldArg, newArg);
         txStart();
-        int result = VFSContext::getDefault()->rename(oldArg, newArg);
+        int result = vfsContext()->rename(oldArg, newArg);
         txWrite(result);
     }
     void cmdMkDir(const char *pathArg) {
         DBGF("MKDIR(path='%s)", pathArg);
         txStart();
-        int result = VFSContext::getDefault()->mkdir(pathArg);
+        int result = vfsContext()->mkdir(pathArg);
         txWrite(result);
     }
     void cmdChDir(const char *pathArg) {
         DBGF("CHDIR(path='%s')", pathArg);
         txStart();
-        int result = VFSContext::getDefault()->chdir(pathArg);
+        int result = vfsContext()->chdir(pathArg);
         txWrite(result);
     }
     void cmdStat(const char *pathArg) {
         DBGF("STAT(path='%s')", pathArg);
         txStart();
         struct stat st;
-        int         result = VFSContext::getDefault()->stat(pathArg, &st);
+        int         result = vfsContext()->stat(pathArg, &st);
 
         txWrite(result);
         if (result < 0)
@@ -768,7 +793,7 @@ public:
         DBGF("GETCWD()");
         txStart();
 
-        auto currentPath = VFSContext::getDefault()->getCurrentPath();
+        auto currentPath = vfsContext()->getCurrentPath();
         txWrite(0);
         txWrite('/');
         txWrite(currentPath.c_str(), currentPath.size() + 1);
@@ -777,14 +802,18 @@ public:
         DBGF("CLOSEALL()");
         txStart();
 
-        VFSContext::getDefault()->closeAll();
+        vfsContext()->closeAll();
         txWrite(0);
     }
     void cmdLoadFpga(const char *pathArg) {
         DBGF("LOADFPGA(path='%s')", pathArg);
         txStart();
+        if (workerVfs) {
+            txWrite(ERR_PARAM);
+            return;
+        }
 
-        auto        vc = VFSContext::getDefault();
+        auto        vc = vfsContext();
         struct stat st;
         int         result = vc->stat(pathArg, &st);
         if (result < 0) {
@@ -811,4 +840,8 @@ UartProtocol *UartProtocol::instance() {
         assert(obj != nullptr);
     }
     return obj;
+}
+
+std::unique_ptr<UartProtocol> UartProtocol::createForCoreWorker() {
+    return std::make_unique<UartProtocolInt>(true);
 }

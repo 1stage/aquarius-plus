@@ -1,0 +1,23 @@
+Atari 2600 - Windows Pilot
+
+Aquarius+
+Ctrl+Tab       Open the Aquarius+ overlay
+Ctrl+Esc       Reset the current cartridge
+
+Picker
+Up/Down        Move one entry
+Page Up/Down   Move one page
+Enter or X     Load the selected cartridge
+Z              Resume the current cartridge
+
+In the guest
+Arrows         Joystick
+Space          Fire
+R              Open the cartridge picker
+S              Game Select
+1              Game Reset
+C              Color / black and white
+2              Left difficulty A or B
+3              Right difficulty A or B
+
+The picker shows the current switch positions.

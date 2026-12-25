@@ -111,10 +111,10 @@ static void raster_test(bool motion) {
         memcpy(program, strobes, sizeof(strobes));
         program += sizeof(strobes);
     } else {
-        *program++ = 0x24;  // BIT $80 adds one clock compared with a NOP.
+        *program++ = 0x24;  // BIT $80 adds one CPU cycle compared with a NOP.
         *program++ = 0x80;
-        memset(program, 0xea, 14);
-        program += 14;
+        memset(program, 0xea, 15);
+        program += 15;
         const uint8_t field[] = {0x85, 0x0e};  // Mid-scanline PF1 write.
         memcpy(program, field, sizeof(field));
         program += sizeof(field);
@@ -136,7 +136,7 @@ static void raster_test(bool motion) {
                 "RESP0 and HMOVE position an eight-clock sprite.");
         puts("PASS: HMOVE blanking and 8-clock player shift");
     } else {
-        require(pixels[31] == 0x84 && pixels[32] == 0x3e && pixels[47] == 0x3e && pixels[48] == 0x84,
+        require(pixels[43] == 0x84 && pixels[44] == 0x3e && pixels[47] == 0x3e && pixels[48] == 0x84,
                 "A mid-line PF1 write takes effect on the next four-clock cell after its register delay.");
         puts("PASS: delayed PF1 and four-clock playfield cells");
     }

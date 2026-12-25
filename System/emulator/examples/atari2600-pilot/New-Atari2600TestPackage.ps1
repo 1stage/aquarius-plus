@@ -22,6 +22,7 @@ if ($offset -lt 0 -or $offset -ne $contents.LastIndexOf("aqms.core`0", [StringCo
 # This marker exercises only the Windows emulator's normal core-load path.
 'Emulator-only Atari 2600 joystick diagnostic marker' |
     Set-Content -LiteralPath (Join-Path $inputs 'a26d.core') -Encoding ascii
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'CONTROLS.TXT') -Destination $inputs
 & (Join-Path $repo 'System/emulator/Package-Core.ps1') -SourceDirectory $inputs `
     -CoreFile 'a26d.core' -LauncherFile 'goa26d.aqx' -WindowsX64Plugin $plugin `
     -Destination (Join-Path $test 'sd/cores/2600') -DisplayName 'Atari 2600 joystick test (Windows only)' -StartInPackageDirectory

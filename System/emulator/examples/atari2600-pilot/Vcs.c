@@ -187,7 +187,8 @@ static void apply_tia_write(Vcs *vcs, unsigned address, uint8_t value) {
         if (!(value & 0x40))
             vcs->fireLatched = false;
     } else if (address == tiaWsync) {
-        vcs->waitForScanline = true;
+        // A write at the line boundary has already reached its release point.
+        vcs->waitForScanline = vcs->horizontalClock != 0;
     } else if (address == tiaRsync) {
         vcs->horizontalClock = clocksPerLine - 3;
     } else if (address == tiaVsync && (old & 2) == 0 && (value & 2) != 0) {
@@ -291,14 +292,19 @@ static void write_bus(Vcs *vcs, unsigned address, uint8_t data) {
 }
 
 static void cpu_cycle(Vcs *vcs) {
+    // m6502_tick consumes the current bus cycle and presents the next one.
+    // Advance the beam before sampling this cycle's data, so a TIA write
+    // lands at the end of phi2 instead of the start of the next bus access.
+    const bool halted = vcs->waitForScanline;
+    for (int i = 0; i < 3; ++i)
+        color_clock(vcs);
     tick_riot(vcs);
     if ((vcs->tia[tiaVblank] & 0x40) && (vcs->joystick & vcsFire))
         vcs->fireLatched = true;
-    if (vcs->waitForScanline)
+    if (halted)
         vcs->pins |= M6502_RDY;
     else
         vcs->pins &= ~M6502_RDY;
-    vcs->pins = m6502_tick(&vcs->cpu, vcs->pins);
 
     const unsigned address = M6502_GET_ADDR(vcs->pins) & 0x1fff;
     if (address & 0x1000)
@@ -348,8 +354,7 @@ static void cpu_cycle(Vcs *vcs) {
         write_bus(vcs, address, data);
     }
 
-    for (int i = 0; i < 3; ++i)
-        color_clock(vcs);
+    vcs->pins = m6502_tick(&vcs->cpu, vcs->pins);
 }
 
 void vcsReset(Vcs *vcs, const uint8_t *cart4k) {

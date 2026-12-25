@@ -34,6 +34,8 @@ Follow the developer or signing steps in `System/emulator/CORE_PLUGINS.md`. Moun
 
 Put raw NTSC cartridge files in `/cores/2600/roms`. The worker accesses files through the emulator's UART broker. The manifest starts the worker in the selected core's folder, so the picker follows the package if you rename the folder. The ROM files are data and can be added after the plug-in is signed.
 
+The packager puts [CONTROLS.TXT](CONTROLS.TXT) beside `goa26d.aqx` for quick reference.
+
 - Use **Up/Down** or **Page Up/Page Down** to browse and **X** or **Enter** to load.
 - Press **R** during play to reopen the picker or **Z** in the picker to resume the current cartridge.
 - Use the arrows and **Space** for the first joystick. **S** and **1** are momentary Game Select and Game Reset. **C** toggles Color/B&W, and **2** and **3** toggle the left and right difficulty switches. The picker shows these three switch positions. They start at Color and B/B and stay set while switching cartridges or resetting within the core session.
@@ -51,8 +53,12 @@ The picker defaults raw `.a26` and `.bin` files to the standard mapper for their
 
 To build original bank-switch tests, run `python -B ./MakeBankingTestCarts.py ./build/bank-tests` and copy the generated files into the test SD card's `/cores/2600/roms` directory. Each test checks every bank on both read and write before drawing the joystick pattern.
 
+For an independent scanline check, run `python -B ./MakeRasterCheckCart.py "./build/Playfield Timing Check.a26"`. The original ROM draws four 48-line bands with different mid-line PF1 write times. The fixed right bar covers native pixels 96–127. The left bar covers 16–47, 28–47, 40–47, then disappears. The two emulators matched the foreground pixel mask after aligning Stella's vertical crop.
+
 ## Compatibility
 
 The RIOT model covers RAM, data direction and port registers, joystick and console switches, and the four timer intervals. The TIA video model covers an NTSC crop, register updates delayed by their documented color clocks, four-clock playfield cells, players, missiles, ball, collisions, and the first trigger input. HMOVE advances in four-color-clock steps and handles the usual eight-clock HBLANK extension. Late HMOVE and other raster edge cases are approximate. Other mappers and cartridge RAM, PAL, paddles, audio, and FPGA hardware remain open.
+
+The CPU model samples the current bus access after advancing its three color clocks. This corrected the early playfield writes that broke the continuous walls in 2600-Snakes. The foreground mask at a matching frame was checked against Stella 8.0 pre-release build 8005 through Libretro, with palette differences excluded. [Stella source and documentation](https://github.com/stella-emu/stella)
 
 The signed AppContainer regression covers the built-in joystick cartridge, an external mirrored 2 KiB test, F8/F6/F4, 2600-Snakes, Castle and Drawbridge, reset, and rejection of an unsupported size or wrong mapper extension. For independent ROMs, use the MIT-licensed [2600-Snakes release binary](https://github.com/RobinSergeant/2600-Snakes/blob/master/snakes.bin) and James O'Reilly's Apache-2.0 [Castle and Drawbridge demo](https://github.com/jamesor/atari-2600-examples/blob/master/test-04.asm). The author's Snakes binary is 4 KiB. The castle binary has two duplicate vector bytes beyond the standard 4 KiB window, so the test copy uses its first 4096 bytes.

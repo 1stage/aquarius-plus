@@ -28,6 +28,10 @@ add_executable(vcs-video-probe VideoProbe.c "${cart_header}")
 target_include_directories(vcs-video-probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(vcs-video-probe PRIVATE vcs-machine)
 
+add_executable(vcs-hardware-probe HardwareProbe.c)
+target_compile_features(vcs-hardware-probe PRIVATE c_std_11)
+target_link_libraries(vcs-hardware-probe PRIVATE vcs-machine)
+
 if (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     get_filename_component(repo "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
     set(AQPLUS_SOURCE_DIR "${repo}" CACHE PATH "Aquarius+ source checkout")

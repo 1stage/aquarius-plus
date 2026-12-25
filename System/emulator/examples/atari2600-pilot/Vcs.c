@@ -14,6 +14,43 @@ enum {
     clocksPerLine = 228, firstPixel = 68, firstVisibleLine = 40, cyclesPerNtscFrame = (228 / 3) * 262,
 };
 
+VcsMapper vcsMapperForSize(size_t size) {
+    switch (size) {
+        case 2048: return vcsFlat2K;
+        case 4096: return vcsFlat4K;
+        case 8192: return vcsF8;
+        case 16384: return vcsF6;
+        case 32768: return vcsF4;
+        default: return vcsUnsupported;
+    }
+}
+
+static unsigned startup_bank(VcsMapper mapper) {
+    return mapper == vcsF8 ? 1 : 0;
+}
+
+bool vcsValidResetVector(const uint8_t *rom, VcsMapper mapper) {
+    if (mapper == vcsUnsupported)
+        return false;
+    const unsigned romWindow = mapper == vcsFlat2K ? 2048 : 4096;
+    return (rom[startup_bank(mapper) * vcsCartSize + romWindow - 3] & 0x10) != 0;
+}
+
+static void cart_hotspot(Vcs *vcs, unsigned address) {
+    switch (vcs->mapper) {
+        case vcsF8:
+            if (address >= 0x1ff8 && address <= 0x1ff9) vcs->bank = address - 0x1ff8;
+            break;
+        case vcsF6:
+            if (address >= 0x1ff6 && address <= 0x1ff9) vcs->bank = address - 0x1ff6;
+            break;
+        case vcsF4:
+            if (address >= 0x1ff4 && address <= 0x1ffb) vcs->bank = address - 0x1ff4;
+            break;
+        default: break;
+    }
+}
+
 static bool playfield_pixel(const Vcs *vcs, unsigned x) {
     unsigned cell = x / 4;
     if (cell >= 20)
@@ -79,30 +116,59 @@ static uint8_t picture_pixel(Vcs *vcs, int x) {
         }
     }
 
-    const unsigned fieldColor = (control & 2) && (objects & objField) ? (x < 80 ? tiaColup0 : tiaColup1) : tiaColupf;
-    if ((control & 4) && (objects & (objField | objBall))) return vcs->tia[fieldColor];
+    if ((control & 4) && (objects & (objField | objBall))) return vcs->tia[tiaColupf];
     if (objects & (objP0 | objM0)) return vcs->tia[tiaColup0];
+    if ((control & 2) && (objects & objField)) return vcs->tia[x < 80 ? tiaColup0 : tiaColup1];
     if (objects & (objP1 | objM1)) return vcs->tia[tiaColup1];
-    if (objects & (objField | objBall)) return vcs->tia[fieldColor];
+    if (objects & (objField | objBall)) return vcs->tia[tiaColupf];
     return vcs->tia[tiaColubk];
 }
 
-static void color_clock(Vcs *vcs) {
-    for (unsigned i = 0; i < 3; ++i) {
-        if (vcs->playfieldDelay[i] && --vcs->playfieldDelay[i] == 0)
-            vcs->tia[tiaPf0 + i] = vcs->playfieldWrite[i];
+static void apply_tia_write(Vcs *vcs, unsigned address, uint8_t value);
+
+static void tick_tia_writes(Vcs *vcs) {
+    unsigned active = 0;
+    for (unsigned i = 0; i < vcs->tiaWriteCount; ++i) {
+        VcsTiaWrite write = vcs->tiaWrites[i];
+        if (write.clocks == 0)
+            apply_tia_write(vcs, write.address, write.value);
+        else {
+            --write.clocks;
+            vcs->tiaWrites[active++] = write;
+        }
     }
+    vcs->tiaWriteCount = active;
+}
+
+static void tick_motion(Vcs *vcs) {
+    if (!vcs->moving || (vcs->horizontalClock & 3) != 0)
+        return;
+    for (unsigned i = 0; i < 5; ++i) {
+        if ((int)vcs->motionClock < vcs->motion[i])
+            vcs->position[i] = wrap_position(vcs->position[i] - 1);
+        else if ((int)vcs->motionClock < -vcs->motion[i])
+            vcs->position[i] = wrap_position(vcs->position[i] + 1);
+    }
+    if (++vcs->motionClock == 15)
+        vcs->moving = false;
+}
+
+static void color_clock(Vcs *vcs) {
+    tick_tia_writes(vcs);
+    tick_motion(vcs);
     const unsigned y = vcs->scanlines - vcs->lastSyncLine - firstVisibleLine;
     const bool blank = (vcs->tia[tiaVblank] & 2) || (vcs->tia[tiaVsync] & 2);
-    if (!blank && vcs->horizontalClock >= firstPixel) {
+    if (vcs->horizontalClock >= firstPixel) {
         const int x = (int)vcs->horizontalClock - firstPixel;
-        if (x == 0 || x == 80)
+        if (x == 0 || x == 79)
             vcs->playfieldReflect = (vcs->tia[tiaCtrlpf] & 1) != 0;
         if ((x & 3) == 0)
             vcs->playfieldOn = playfield_pixel(vcs, x);
-        const uint8_t color = picture_pixel(vcs, x);
-        if (vcs->hasSync && y < vcsHeight)
-            vcs->pictures[vcs->pictureIndex ^ 1][y * vcsWidth + x] = vcs->hmoveBlank && x < 8 ? 0 : color & 0xfe;
+        if (!blank && !(vcs->hmoveBlank && x < 8)) {
+            const uint8_t color = picture_pixel(vcs, x);
+            if (vcs->hasSync && y < vcsHeight)
+                vcs->pictures[vcs->pictureIndex ^ 1][y * vcsWidth + x] = color & 0xfe;
+        }
     }
     if (++vcs->horizontalClock == clocksPerLine) {
         vcs->horizontalClock = 0;
@@ -114,12 +180,7 @@ static void color_clock(Vcs *vcs) {
     }
 }
 
-static void tia_write(Vcs *vcs, unsigned address, uint8_t value) {
-    if (address >= tiaPf0 && address <= tiaPf2) {
-        vcs->playfieldWrite[address - tiaPf0] = value;
-        vcs->playfieldDelay[address - tiaPf0] = 2;
-        return;
-    }
+static void apply_tia_write(Vcs *vcs, unsigned address, uint8_t value) {
     const uint8_t old = vcs->tia[address];
     vcs->tia[address] = value;
     if (address == tiaVblank) {
@@ -142,18 +203,29 @@ static void tia_write(Vcs *vcs, unsigned address, uint8_t value) {
         memset(vcs->pictures[vcs->pictureIndex ^ 1], 0, sizeof(vcs->pictures[0]));
     } else if (address >= tiaResp0 && address < tiaResp0 + 5) {
         const int x = (int)vcs->horizontalClock - firstPixel;
-        vcs->position[address - tiaResp0] = x < 0 ? 3 : wrap_position(x + (address < tiaResp0 + 2 ? 5 : 4));
+        const int offset = address < tiaResp0 + 2 ? 5 : 4;
+        const int blankEnd = vcs->hmoveBlank ? 8 : 0;
+        if (x < blankEnd)
+            vcs->position[address - tiaResp0] = blankEnd + offset - (x >= 5 ? 1 : 2);
+        else
+            vcs->position[address - tiaResp0] = wrap_position(x + offset);
     } else if (address == tiaGrp0) {
         vcs->delayedGraphics[1] = vcs->tia[tiaGrp1];
     } else if (address == tiaGrp1) {
         vcs->delayedGraphics[0] = vcs->tia[tiaGrp0];
         vcs->delayedGraphics[2] = vcs->tia[tiaEnabl];
     } else if (address == tiaHmove) {
-        if (vcs->horizontalClock < firstPixel)
+        const bool extendBlank = vcs->horizontalClock < firstPixel;
+        const bool offsetObjects = extendBlank && !vcs->hmoveBlank;
+        if (extendBlank)
             vcs->hmoveBlank = true;
+        vcs->motionClock = 0;
+        vcs->moving = true;
         for (unsigned i = 0; i < 5; ++i) {
             const int nibble = vcs->tia[tiaHmp0 + i] >> 4;
-            vcs->position[i] = wrap_position(vcs->position[i] - (nibble >= 8 ? nibble - 16 : nibble));
+            vcs->motion[i] = offsetObjects ? nibble ^ 8 : (nibble >= 8 ? nibble - 16 : nibble);
+            if (offsetObjects)
+                vcs->position[i] = wrap_position(vcs->position[i] + 8);
         }
     } else if (address == tiaResmp0 || address == tiaResmp0 + 1) {
         if ((old & 2) && !(value & 2))
@@ -165,6 +237,21 @@ static void tia_write(Vcs *vcs, unsigned address, uint8_t value) {
     }
 }
 
+static void tia_write(Vcs *vcs, unsigned address, uint8_t value) {
+    // A bus write arrives every three clocks at most. Three slots cover a
+    // new write arriving on the same clock that the first HMOVE becomes due.
+    static const uint8_t delay[64] = {
+        [tiaVblank] = 1, [tiaRefp0] = 1, [tiaRefp0 + 1] = 1,
+        [tiaPf0] = 2, [tiaPf1] = 2, [tiaPf2] = 2,
+        [tiaGrp0] = 1, [tiaGrp1] = 1, [tiaEnam0] = 1, [tiaEnam0 + 1] = 1, [tiaEnabl] = 1,
+        [tiaHmp0] = 2, [tiaHmp0 + 1] = 2, [tiaHmp0 + 2] = 2, [tiaHmp0 + 3] = 2, [tiaHmp0 + 4] = 2,
+        [tiaHmove] = 6, [tiaHmclr] = 2,
+    };
+    if (delay[address] != 0)
+        vcs->tiaWrites[vcs->tiaWriteCount++] = (VcsTiaWrite){(uint8_t)address, value, delay[address]};
+    else
+        apply_tia_write(vcs, address, value);
+}
 static uint8_t joystick_port(unsigned keys) {
     uint8_t port = 0xff;
     if (keys & vcsUp) port &= 0xef;
@@ -185,6 +272,24 @@ static void tick_riot(Vcs *vcs) {
     }
 }
 
+static void write_bus(Vcs *vcs, unsigned address, uint8_t data) {
+    if (address & 0x1000)
+        return;  // The hotspot was handled before the bus direction is decoded.
+    if ((address & 0x0280) == 0x0080)
+        vcs->ram[address & 0x7f] = data;
+    else if ((address & 0x0294) == 0x0294) {
+        const unsigned dividers[] = {1, 8, 64, 1024};
+        vcs->timer = data;
+        vcs->timerDivider = dividers[address & 3];
+        vcs->timerCycles = 1;
+        vcs->timerUnderflow = false;
+        vcs->timerRunningFast = false;
+    } else if ((address & 0x0284) == 0x0280)
+        vcs->riotPort[address & 3] = data;
+    else if ((address & 0x0080) == 0)
+        tia_write(vcs, address & 0x3f, data);
+}
+
 static void cpu_cycle(Vcs *vcs) {
     tick_riot(vcs);
     if ((vcs->tia[tiaVblank] & 0x40) && (vcs->joystick & vcsFire))
@@ -196,10 +301,12 @@ static void cpu_cycle(Vcs *vcs) {
     vcs->pins = m6502_tick(&vcs->cpu, vcs->pins);
 
     const unsigned address = M6502_GET_ADDR(vcs->pins) & 0x1fff;
+    if (address & 0x1000)
+        cart_hotspot(vcs, address);
     if ((vcs->pins & M6502_RW) != 0) {
-        uint8_t data = 0;
+        uint8_t data = vcs->dataBus;
         if (address & 0x1000u)
-            data = vcs->cart[address & 0xfff];
+            data = vcs->cart[vcs->bank * vcsCartSize + (address & (vcs->mapper == vcsFlat2K ? 0x7ff : 0xfff))];
         else if ((address & 0x0280) == 0x0080)
             data = vcs->ram[address & 0x7f];
         else if ((address & 0x0280) == 0x0280) {
@@ -208,7 +315,7 @@ static void cpu_cycle(Vcs *vcs) {
                 if (reg & 1)
                     data = vcs->riotPort[reg];
                 else {
-                    uint8_t input = reg == 0 ? joystick_port(vcs->joystick) : 0xff;
+                    uint8_t input = reg == 0 ? joystick_port(vcs->joystick) : (0x37 | vcs->consoleSwitches);
                     if (reg == 2 && (vcs->joystick & vcsConsoleReset)) input &= 0xfe;
                     if (reg == 2 && (vcs->joystick & vcsSelect)) input &= 0xfd;
                     const uint8_t output = vcs->riotPort[reg + 1];
@@ -225,27 +332,20 @@ static void cpu_cycle(Vcs *vcs) {
                 data = vcs->timerUnderflow ? 0x80 : 0;
             }
         } else if ((address & 0x80) == 0) {
-            if ((address & 0x0f) < 8) data = vcs->collisions[address & 7];
-            if ((address & 0x0f) == tiaInpt4) data = ((vcs->joystick & vcsFire) || vcs->fireLatched) ? 0 : 0x80;
-            if ((address & 0x0f) == tiaInpt4 + 1) data = 0x80;
+            const unsigned reg = address & 0x0f;
+            if (reg < 8)
+                data = (data & 0x3f) | vcs->collisions[reg];
+            else if (reg == tiaInpt4)
+                data = (data & 0x7f) | (((vcs->joystick & vcsFire) || vcs->fireLatched) ? 0 : 0x80);
+            else if (reg == tiaInpt4 + 1)
+                data |= 0x80;
         }
+        vcs->dataBus = data;
         M6502_SET_DATA(vcs->pins, data);
-    } else if ((address & 0x1000u) == 0) {
+    } else {
         const uint8_t data = M6502_GET_DATA(vcs->pins);
-        if ((address & 0x0280) == 0x0080)
-            vcs->ram[address & 0x7f] = data;
-        else if ((address & 0x0294) == 0x0294) {
-            const unsigned dividers[] = {1, 8, 64, 1024};
-            vcs->timer = data;
-            vcs->timerDivider = dividers[address & 3];
-            vcs->timerCycles = 1;
-            vcs->timerUnderflow = false;
-            vcs->timerRunningFast = false;
-        }
-        else if ((address & 0x0284) == 0x0280)
-            vcs->riotPort[address & 3] = data;
-        else if ((address & 0x0080) == 0)
-            tia_write(vcs, address & 0x3f, data);
+        vcs->dataBus = data;
+        write_bus(vcs, address, data);
     }
 
     for (int i = 0; i < 3; ++i)
@@ -253,9 +353,16 @@ static void cpu_cycle(Vcs *vcs) {
 }
 
 void vcsReset(Vcs *vcs, const uint8_t *cart4k) {
+    vcsResetCart(vcs, cart4k, vcsFlat4K);
+}
+
+void vcsResetCart(Vcs *vcs, const uint8_t *rom, VcsMapper mapper) {
     const m6502_desc_t config = {0};
     memset(vcs, 0, sizeof(*vcs));
-    vcs->cart = cart4k;
+    vcs->cart = rom;
+    vcs->mapper = mapper;
+    vcs->bank = startup_bank(mapper);
+    vcs->consoleSwitches = vcsColor;
     vcs->pins = m6502_init(&vcs->cpu, &config);
     vcs->tia[tiaVblank] = 2;
 }

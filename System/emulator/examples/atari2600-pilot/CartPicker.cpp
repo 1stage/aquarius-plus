@@ -13,13 +13,26 @@ constexpr uint8_t openDirectory = 0x16, closeDirectory = 0x17, readDirectory = 0
 constexpr int endOfDirectory = 0xfc;
 constexpr unsigned rows = 17;
 
-bool isRom(const std::string &name) {
-    if (name.size() <= 4 || name.find_first_of("/\\:") != std::string::npos)
-        return false;
-    auto suffix = name.substr(name.size() - 4);
+std::string extension(const std::string &name) {
+    const auto dot = name.rfind('.');
+    auto suffix = dot == std::string::npos ? std::string{} : name.substr(dot);
     for (auto &c : suffix)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return suffix == ".a26" || suffix == ".bin";
+    return suffix;
+}
+
+VcsMapper explicitMapper(std::string_view suffix) {
+    if (suffix == ".f8") return vcsF8;
+    if (suffix == ".f6") return vcsF6;
+    if (suffix == ".f4") return vcsF4;
+    return vcsUnsupported;
+}
+
+bool isRom(const std::string &name) {
+    if (name.find_first_of("/\\:") != std::string::npos)
+        return false;
+    const auto suffix = extension(name);
+    return suffix == ".a26" || suffix == ".bin" || explicitMapper(suffix) != vcsUnsupported;
 }
 
 void row(void *buffer, int pitch, int index, std::string_view label, uint32_t paper, uint32_t ink) {
@@ -103,7 +116,7 @@ void CartPicker::scan() {
         const int reply = command(openDirectory, -1, &path);
         if (reply < 0 || reply >= 0x80) {
             scanning = false;
-            status = "Put .a26 or .bin files in roms/";
+            status = "Copy Atari cartridge files to roms/";
             return;
         }
         directory = reply;
@@ -131,13 +144,6 @@ void CartPicker::scan() {
     }
 }
 
-bool CartPicker::finishCart() const {
-    if (received != vcsCartSize && received != vcsCartSize / 2)
-        return false;
-    const auto resetHigh = data[received - 3];
-    return (resetHigh & 0x10) != 0;
-}
-
 CartPicker::Result CartPicker::readCart() {
     const auto count = std::min<size_t>(256, data.size() - received);
     host.uart_write(1, 0x80);
@@ -161,23 +167,26 @@ CartPicker::Result CartPicker::readCart() {
             if (ok)
                 data[received++] = static_cast<uint8_t>(byte);
         }
-        if (ok && actual == count && received < data.size())
+        if (ok && actual == count && received < data.size()) {
+            status = "Loading " + std::to_string(received >> 10) + " KiB...";
             return Result::pending;
+        }
     }
 
     command(closeFile, file);
     file = -1;
+    const auto hint = explicitMapper(extension(entries[selected - 1]));
+    mapper = vcsMapperForSize(received);
     if (!ok)
         status = "Cannot read this cartridge.";
-    else if (received != vcsCartSize && received != vcsCartSize / 2)
-        status = "Use a raw 2 KiB or 4 KiB ROM.";
-    else if (!finishCart())
+    else if (mapper == vcsUnsupported)
+        status = "Use a 2, 4, 8, 16, or 32 KiB ROM.";
+    else if (hint != vcsUnsupported && hint != mapper)
+        status = "File size does not match the mapper.";
+    else if (!vcsValidResetVector(data.data(), mapper))
         status = "Invalid cartridge reset vector.";
-    else {
-        if (received == vcsCartSize / 2)
-            std::copy_n(data.begin(), received, data.begin() + received);
+    else
         return Result::cartridge;
-    }
     return Result::pending;
 }
 
@@ -193,13 +202,13 @@ CartPicker::Result CartPicker::update() {
     return Result::pending;
 }
 
-void CartPicker::pixels(void *buffer, int pitch) const {
+void CartPicker::pixels(void *buffer, int pitch, uint8_t switches) const {
     constexpr uint32_t background = 0xff211a16, foreground = 0xffeee9e0, highlight = 0xff6a4721;
     for (int y = 0; y < vcsCanvasHeight; ++y)
         std::fill_n(reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(buffer) + pitch * y), vcsCanvasWidth, background);
 
     row(buffer, pitch, 0, " Atari 2600 cartridge picker", highlight, foreground);
-    row(buffer, pitch, 2, " roms/   (.a26 or .bin)", background, foreground);
+    row(buffer, pitch, 2, " roms/   .a26 .bin .f8 .f6 .f4", background, foreground);
     const size_t first = selected / rows * rows;
     for (size_t i = first; i < first + rows && i <= entries.size(); ++i) {
         const std::string name = i == 0 ? "Joystick Check (built in)" : entries[i - 1];
@@ -208,5 +217,10 @@ void CartPicker::pixels(void *buffer, int pitch) const {
     }
     const auto message = status.empty() && scanning ? "Scanning roms/..." : status;
     row(buffer, pitch, 21, " " + message, background, foreground);
+    std::string console = (switches & vcsColor) ? " C Color   2 Left " : " C B/W     2 Left ";
+    console += (switches & vcsLeftExpert) ? 'A' : 'B';
+    console += "   3 Right ";
+    console += (switches & vcsRightExpert) ? 'A' : 'B';
+    row(buffer, pitch, 22, console, background, foreground);
     row(buffer, pitch, 23, " Arrows Move   X/Enter Load   Z Back", background, foreground);
 }

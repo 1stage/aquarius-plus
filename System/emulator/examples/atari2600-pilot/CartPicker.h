@@ -17,18 +17,19 @@ public:
     void move(int steps);
     void choose();
     Result update();
-    void pixels(void *buffer, int pitch) const;
+    void pixels(void *buffer, int pitch, uint8_t switches) const;
 
     bool visible = true;
     std::string status;
-    std::array<uint8_t, vcsCartSize + 1> data{};
+    std::array<uint8_t, vcsMaxCartSize + 1> data{};
+    VcsMapper mapper = vcsUnsupported;
+    size_t romSize() const { return received; }
 
 private:
     int command(uint8_t code, int arg = -1, const std::string *path = nullptr);
     int receive() const;
     void scan();
     Result readCart();
-    bool finishCart() const;
 
     const AqplusCoreHost host;
     std::vector<std::string> entries;

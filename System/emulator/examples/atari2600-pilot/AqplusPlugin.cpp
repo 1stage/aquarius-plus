@@ -12,8 +12,9 @@ namespace {
 struct Core {
     Vcs vcs{};
     CartPicker picker;
-    std::array<uint8_t, vcsCartSize> cartridge{};
-    bool external = false;
+    std::array<uint8_t, vcsMaxCartSize> cartridge{};
+    VcsMapper currentMapper = vcsUnsupported;
+    uint8_t consoleSwitches = vcsColor;
     unsigned joystick = 0;
     uint64_t keys = 0;
     uint64_t newKeys = 0;
@@ -28,8 +29,8 @@ struct Core {
     explicit Core(const AqplusCoreHost &host) : picker(host) { reset(); }
 
     void reset() {
-        if (external)
-            vcsReset(&vcs, cartridge.data());
+        if (currentMapper != vcsUnsupported)
+            vcsResetCart(&vcs, cartridge.data(), currentMapper);
         else
             resetJoystickCart(vcs);
         joystick = 0;
@@ -41,6 +42,9 @@ struct Core {
             std::fill_n(audio, size_t{frames} * 2, int16_t{0});
 
         const auto pressed = [&](int key) { return (newKeys & (uint64_t{1} << key)) != 0; };
+        if (pressed(KEY_C)) consoleSwitches ^= vcsColor;
+        if (pressed(KEY_2)) consoleSwitches ^= vcsLeftExpert;
+        if (pressed(KEY_3)) consoleSwitches ^= vcsRightExpert;
         if (picker.visible) {
             if (pressed(KEY_Z)) {
                 picker.dismiss();
@@ -52,7 +56,7 @@ struct Core {
                 if (pressed(KEY_X) || pressed(KEY_RETURN)) picker.choose();
                 switch (picker.update()) {
                 case CartPicker::Result::demo:
-                    external = false;
+                    currentMapper = vcsUnsupported;
                     resetJoystickCart(vcs);
                     picker.dismiss();
                     break;
@@ -68,18 +72,20 @@ struct Core {
         newKeys = 0;
         if (picker.visible)
             return;
+        vcs.consoleSwitches = consoleSwitches;
         vcsFrame(&vcs, joystick);
     }
 
     void tryCartridge() {
         Vcs test{};
-        vcsReset(&test, picker.data.data());
+        vcsResetCart(&test, picker.data.data(), picker.mapper);
+        test.consoleSwitches = consoleSwitches;
         for (int i = 0; i < 4; ++i) {
             if (vcsFrame(&test, 0) && test.renderedLines >= 120 && test.hasSync) {
-                std::copy_n(picker.data.begin(), cartridge.size(), cartridge.begin());
+                std::copy_n(picker.data.begin(), picker.romSize(), cartridge.begin());
                 vcs = test;
                 vcs.cart = cartridge.data();
-                external = true;
+                currentMapper = picker.mapper;
                 picker.dismiss();
                 return;
             }
@@ -89,7 +95,7 @@ struct Core {
 
     void pixels(void *buffer, int pitch) const {
         if (picker.visible)
-            picker.pixels(buffer, pitch);
+            picker.pixels(buffer, pitch, consoleSwitches);
         else
             vcsPixels(vcs, buffer, pitch);
         std::array<uint32_t, 16> colors{};

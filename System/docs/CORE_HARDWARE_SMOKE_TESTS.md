@@ -20,6 +20,6 @@ These results were reported by a tester on a physical Aquarius+ running Aquarius
 
 ## Atari 2600 hardware bring-up
 
-Use an original embedded 4 KiB joystick diagnostic first. Once implemented, verify stable VGA, keyboard cursor directions and fire, then return to built-in Aquarius+ through the overlay and check power-on recovery. Add the scanline and banking cartridges as the corresponding FPGA features become available. The [Windows pilot](../emulator/examples/atari2600-pilot/README.md) provides those reference cartridges. Its `a26d.core` text marker is for the Windows emulator and must stay off the physical SD card.
+The [Atari FPGA pilot](../fpga_cores/atari2600/README.md) uses the same original 4 KiB joystick diagnostic as the [Windows pilot](../emulator/examples/atari2600-pilot/README.md). Verify stable VGA, keyboard cursor directions and fire, then return to built-in Aquarius+ through the overlay and check power-on recovery. Add the scanline and banking cartridges as the corresponding FPGA features become available. The `a26d.core` text marker is for the Windows emulator and must stay off the physical SD card.
 
 Before putting an Atari bitstream on a physical card, match the FPGA target and pin constraints to the board revision. Review pin idle states and direction, especially shared ESP and SRAM signals, and review the Spartan-6 implementation and timing reports. Use temporary FPGA loading through the existing `ESPCMD_LOADFPGA` (`$40`) path, as [AQMS](../fpga_cores/aqms/README.md) does. Preserve stock ESP firmware and built-in core recovery.

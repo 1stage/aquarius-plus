@@ -1,0 +1,12 @@
+ATARI 2600 FPGA TEST
+
+Run goa26p.aqx from this directory.
+Arrows move the two mirrored markers.
+Space or X changes the marker color.
+Controller 1 directions and fire work
+through the Aquarius+ controller map.
+
+Ctrl+Esc restarts Joystick Check.
+Ctrl+Tab opens the Aquarius+ overlay.
+Choose Change active core, then
+Aquarius+ (built-in) to return.

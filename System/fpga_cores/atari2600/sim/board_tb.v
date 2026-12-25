@@ -6,7 +6,8 @@ module board_tb;
     always #9 sysclk = !sysclk;
     reg spi_select = 1, spi_clk = 0, spi_mosi = 0;
     wire spi_miso;
-    tri1 [8:0] hc1, hc2;
+    tri1 [7:0] hc1, hc2;
+    wire hc1_ground, hc2_ground;
     reg hc_up = 1;
     assign hc1[2] = hc_up ? 1'bz : 1'b0;
     wire [15:0] bus_address;
@@ -22,6 +23,7 @@ module board_tb;
         .ebus_busack_n(1'b1), .ebus_ba(), .ebus_ram_ce_n(ram_select), .ebus_ram_we_n(ram_write),
         .ebus_cart_ce_n(cart_select), .audio_l(), .audio_r(), .cassette_out(), .cassette_in(1'b1),
         .printer_out(), .printer_in(1'b1), .exp(expansion), .has_z80(1'b1), .hc1(hc1), .hc2(hc2),
+        .hc1_ground(hc1_ground), .hc2_ground(hc2_ground),
         .vga_r(), .vga_g(), .vga_b(), .vga_hsync(), .vga_vsync(), .esp_tx(), .esp_rx(1'b1),
         .esp_rts(), .esp_cts(1'b1), .esp_ssel_n(spi_select), .esp_sclk(spi_clk),
         .esp_mosi(spi_mosi), .esp_miso(spi_miso), .esp_notify()
@@ -32,6 +34,8 @@ module board_tb;
             $fatal(1, "A shared bus pin was driven");
         if ({ram_select, ram_write, cart_select} !== 3'b111)
             $fatal(1, "Off-chip memory was enabled");
+        if ({hc1_ground, hc2_ground} !== 2'b00)
+            $fatal(1, "Controller return pins were not low");
         if (spi_select && spi_miso !== 1'bz)
             $fatal(1, "The FPGA drove SPI MISO while deselected");
     end

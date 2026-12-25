@@ -12,6 +12,8 @@ With Python 3, GHDL, and Icarus Verilog on `PATH`, run `python build.py sim` fro
 - The Verilog framebuffer produces integer 3× horizontal and 2× vertical scaling, drops incomplete frames, and swaps complete banks during blanking.
 - The Verilog board interface responds to the stock ESP core-info, keyboard, controller, and reset transactions. The test also issues an ESP memory write and observes inactive external memory selects and a high-impedance shared bus. The test substitutes clock primitives and the VHDL endpoints for this part.
 
+The GHDL 5.1.1 synthesized console also passed a combined simulation with the Aquarius+ framebuffer. Yosys 0.72 with `synth_xilinx -family xc6s` mapped the board design to 1,953 LUT primitives and 28 `RAMB16BWER` blocks. Its structural check passed, and the mapped shared bus buffers, memory select levels, and controller return levels matched the simulated idle states. These are synthesis estimates. ISE placement, routing, and timing closure are still required for a usable bitstream.
+
 ## Build and package for hardware
 
 1. Use AMD ISE 14.7 with Spartan-6 support. Run `python build.py build` with its command-line tools on `PATH`. The target is `XC6SLX9-2TQG144`. [AMD ISE documentation](https://docs.amd.com/r/en-US/ug1227-ise-vm-windows10/Introduction)

@@ -72,6 +72,7 @@ def simulate(ghdl, iverilog, vvp):
 
 def implement():
     xst, ngdbuild, mapper, par, trce, bitgen = map(tool, ('xst', 'ngdbuild', 'map', 'par', 'trce', 'bitgen'))
+    (BUILD / 'atari.bit').unlink(missing_ok=True)
     (BUILD / 'atari.prj').write_text(
         ''.join(f'vhdl work "{path.as_posix()}"\n' for path in VHDL) +
         ''.join(f'verilog work "{path.as_posix()}"\n' for path in [*SHARED_LOGIC, FRAMEBUFFER, TOP]),

@@ -74,7 +74,6 @@ architecture arch of A6532 is
     signal pb_reg: std_logic_vector(7 downto 0) := "00000000";
     signal pa_ddr: std_logic_vector(7 downto 0) := "00000000";
     signal pb_ddr: std_logic_vector(7 downto 0) := "00000000";
-    signal pa_in: std_logic_vector(7 downto 0);
     signal pb_in: std_logic_vector(7 downto 0);
 
     signal timer: std_logic_vector(7 downto 0) := "00000000";
@@ -99,7 +98,6 @@ architecture arch of A6532 is
 
 begin
 
-    pa_in <= pa;
     io: for i in 0 to 7 generate
         pb_in(i) <= pb(i) when pb_ddr(i) = '0' else pb_reg(i);
     end generate;
@@ -115,13 +113,13 @@ begin
     irq <= not ((timer_intr and timer_irq_en) or (edge_intr and edge_irq_en));
     edge_intr <= edge_intr_lo when edge_pol = '0' else edge_intr_hi;
 
-    process(rs, a, ram_d_out, pa_in, pa_ddr, pb_in, pb_ddr, timer, timer_intr, edge_intr)
+    process(rs, a, ram_d_out, pa, pa_ddr, pb_in, pb_ddr, timer, timer_intr, edge_intr)
     begin
         if rs = '0' then
             data_out <= ram_d_out;
         elsif a(2) = '0' then
             case a(1 downto 0) is
-                when "00" => data_out <= pa_in;
+                when "00" => data_out <= pa;
                 when "01" => data_out <= pa_ddr;
                 when "10" => data_out <= pb_in;
                 when "11" => data_out <= pb_ddr;

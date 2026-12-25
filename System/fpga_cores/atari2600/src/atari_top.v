@@ -20,7 +20,8 @@ module atari_top (
     input  wire        printer_in,
     inout  wire  [8:0] exp,
     input  wire        has_z80,
-    inout  wire  [8:0] hc1, hc2,
+    input  wire  [7:0] hc1, hc2,
+    output wire        hc1_ground, hc2_ground,
     output wire  [3:0] vga_r, vga_g, vga_b,
     output wire        vga_hsync, vga_vsync,
     output wire        esp_tx,
@@ -46,8 +47,8 @@ module atari_top (
     assign ebus_cart_ce_n = 1'b1;
     assign ebus_ram_we_n = 1'b1;
     assign exp          = 9'bz;
-    assign hc1          = {1'b0, 8'bz};
-    assign hc2          = {1'b0, 8'bz};
+    assign hc1_ground   = 1'b0;
+    assign hc2_ground   = 1'b0;
     assign audio_l      = 1'b0;
     assign audio_r      = 1'b0;
     assign cassette_out = 1'b0;

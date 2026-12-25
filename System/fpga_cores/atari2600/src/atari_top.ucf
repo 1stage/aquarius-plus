@@ -87,7 +87,7 @@ NET "hc1[4]"            LOC = P84;
 NET "hc1[5]"            LOC = P82;
 NET "hc1[6]"            LOC = P80;
 NET "hc1[7]"            LOC = P78;
-NET "hc1[8]"            LOC = P67;
+NET "hc1_ground"        LOC = P67;
 NET "hc2[0]"            LOC = P87;
 NET "hc2[1]"            LOC = P92;
 NET "hc2[2]"            LOC = P94;
@@ -96,7 +96,7 @@ NET "hc2[4]"            LOC = P98;
 NET "hc2[5]"            LOC = P95;
 NET "hc2[6]"            LOC = P93;
 NET "hc2[7]"            LOC = P88;
-NET "hc2[8]"            LOC = P85;
+NET "hc2_ground"        LOC = P85;
 
 NET "printer_in" PULLUP;
 
@@ -242,7 +242,7 @@ NET "hc1[4]"            IOSTANDARD = LVTTL;
 NET "hc1[5]"            IOSTANDARD = LVTTL;
 NET "hc1[6]"            IOSTANDARD = LVTTL;
 NET "hc1[7]"            IOSTANDARD = LVTTL;
-NET "hc1[8]"            IOSTANDARD = LVTTL;
+NET "hc1_ground"        IOSTANDARD = LVTTL;
 NET "hc2[0]"            IOSTANDARD = LVTTL;
 NET "hc2[1]"            IOSTANDARD = LVTTL;
 NET "hc2[2]"            IOSTANDARD = LVTTL;
@@ -251,7 +251,7 @@ NET "hc2[4]"            IOSTANDARD = LVTTL;
 NET "hc2[5]"            IOSTANDARD = LVTTL;
 NET "hc2[6]"            IOSTANDARD = LVTTL;
 NET "hc2[7]"            IOSTANDARD = LVTTL;
-NET "hc2[8]"            IOSTANDARD = LVTTL;
+NET "hc2_ground"        IOSTANDARD = LVTTL;
 
 # Stock AQMS pin locations and LVTTL levels. This core uses fixed 640x480 VGA.
 NET "sysclk"    TNM_NET = sysclk;

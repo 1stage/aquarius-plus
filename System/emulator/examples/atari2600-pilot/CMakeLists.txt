@@ -44,7 +44,7 @@ if (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     add_custom_command(TARGET atari2600-laptop POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sdl}/lib/x64/SDL2.dll" "$<TARGET_FILE_DIR:atari2600-laptop>")
 
-    add_library(a26d MODULE AqplusPlugin.cpp)
-    target_include_directories(a26d PRIVATE "${emulator}/fpga_cores" "${emulator}/esp32/FpgaCores")
+    add_library(a26d MODULE AqplusPlugin.cpp CartPicker.cpp)
+    target_include_directories(a26d PRIVATE "${emulator}/fpga_cores" "${emulator}/esp32" "${emulator}/esp32/FpgaCores")
     target_link_libraries(a26d PRIVATE vcs-video)
 endif()

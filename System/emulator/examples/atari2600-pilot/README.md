@@ -1,6 +1,6 @@
 # Atari 2600 Windows pilot
 
-The pilot runs an original 4 KiB joystick cartridge both as a standalone Windows x64 program and as an Aquarius+ Windows core plug-in. The guest program generates a 262-line NTSC frame, writes and reflects the TIA playfield, and reads the first joystick through RIOT and TIA input registers. The 160×192 playfield is displayed in a 640×480 canvas. The preview uses an approximate color palette.
+The Aquarius+ Windows x64 plug-in starts with a cartridge picker and includes the original 4 KiB **Joystick Check** cartridge. The picker reads raw 2 KiB and 4 KiB cartridges from the test SD card. The standalone program runs the built-in cartridge. The machines share a 6507 CPU implementation and display a 160×192 NTSC crop in a 640×480 canvas with an approximate color palette.
 
 This uses the same `floooh/chips` CPU implementation as the C64 pilot. The 6507 address mask is applied on every bus access. The CPU dependency and license are from [floooh/chips at 7ef8776](https://github.com/floooh/chips/tree/7ef8776f637a6424ac615da64de6b968b06de791). [Atari Stella Programmer’s Guide](https://www.atarihq.com/danb/files/stella.pdf) · [Stella emulator documentation](https://stella-emu.github.io/docs/)
 
@@ -29,8 +29,17 @@ pwsh -NoProfile -File ./New-Atari2600TestPackage.ps1 `
     -WindowsX64Plugin "$PWD/build/Release/a26d.dll"
 ```
 
-Follow the developer or signing steps in `System/emulator/CORE_PLUGINS.md`. Mount the test directory’s `sd` folder in an isolated emulator profile. Run `goa26d.aqx` in `/cores/atari2600-demo` or select **Atari 2600 joystick test (Windows only)** through **Change active core**. Keep this fixture on an emulator SD mount. Its `.core` file is a text marker for the Windows loader.
+Follow the developer or signing steps in `System/emulator/CORE_PLUGINS.md`. Mount the test directory’s `sd` folder in an isolated emulator profile. Run `goa26d.aqx` in `/cores/2600` or select **Atari 2600 joystick test (Windows only)** through **Change active core**. Keep this fixture on an emulator SD mount. Its `.core` file is a text marker for the Windows loader.
 
-The signed package was tested through the AQX launcher and the Windows AppContainer worker with the developer overrides cleared. Captured frames verified the initial playfield, movement and color changes from the joystick, color restoration after release, and return to the initial frame after warm and cold reset.
+Put raw NTSC `.a26` or `.bin` files in `/cores/2600/roms`. The worker accesses files through the emulator's UART broker. The manifest starts the worker in the selected core's folder, so the picker follows the package if you rename the folder. The ROM files are data and can be added after the plug-in is signed.
 
-This milestone is limited to the generated cartridge and its required TIA registers and RIOT inputs. General cartridge loading, additional TIA objects and collisions, the RIOT timer, bank switching, paddles, audio, and FPGA integration remain open.
+- Use **Up/Down** or **Page Up/Page Down** to browse and **X** or **Enter** to load.
+- Press **R** during play to reopen the picker or **Z** in the picker to resume the current cartridge.
+- Use the arrows and **Space** for the first joystick. **S** and **1** are console Select and Reset respectively. Aquarius+ warm and cold CPU resets restart the selected cartridge within the current core session.
+- The picker mirrors 2 KiB ROMs and maps 4 KiB ROMs directly. It reports unsupported sizes, failed reads, invalid reset vectors, and cartridges that fail to produce a usable startup picture. After a rejected load, **Z** returns to the previous cartridge.
+
+## Compatibility
+
+The RIOT model covers RAM, data direction and port registers, joystick and console switch reads, and the four timer intervals. The TIA model covers VSYNC, VBLANK, WSYNC, an NTSC crop, timed playfield writes, players, missiles, ball, collision registers, and the first joystick trigger. Raster timing and horizontal motion are approximations. Bank switching, PAL, paddles, audio and FPGA hardware remain open.
+
+The signed AppContainer test exercised the built-in joystick cartridge, an external mirrored 2 KiB test, 2600-Snakes, Castle and Drawbridge, rejection of an 8 KiB image, and reset of the loaded castle cartridge. For independent ROMs, use the MIT-licensed [2600-Snakes release binary](https://github.com/RobinSergeant/2600-Snakes/blob/master/snakes.bin) and James O'Reilly's Apache-2.0 [Castle and Drawbridge demo](https://github.com/jamesor/atari-2600-examples/blob/master/test-04.asm). The author's Snakes binary is 4 KiB. The castle binary has two duplicate vector bytes beyond the standard 4 KiB window, so the test copy uses its first 4096 bytes.

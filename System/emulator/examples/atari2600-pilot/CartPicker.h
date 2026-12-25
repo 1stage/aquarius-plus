@@ -1,0 +1,42 @@
+#pragma once
+
+#include "CorePlugin.h"
+#include "Vcs.h"
+
+#include <array>
+#include <string>
+#include <vector>
+
+class CartPicker {
+public:
+    enum class Result { pending, demo, cartridge };
+
+    explicit CartPicker(const AqplusCoreHost &host) : host(host) {}
+    void show();
+    void dismiss();
+    void move(int steps);
+    void choose();
+    Result update();
+    void pixels(void *buffer, int pitch) const;
+
+    bool visible = true;
+    std::string status;
+    std::array<uint8_t, vcsCartSize + 1> data{};
+
+private:
+    int command(uint8_t code, int arg = -1, const std::string *path = nullptr);
+    int receive() const;
+    void scan();
+    Result readCart();
+    bool finishCart() const;
+
+    const AqplusCoreHost host;
+    std::vector<std::string> entries;
+    size_t selected = 0;
+    unsigned visited = 0;
+    size_t received = 0;
+    int directory = -1;
+    int file = -1;
+    bool scanning = true;
+    bool choseDemo = false;
+};

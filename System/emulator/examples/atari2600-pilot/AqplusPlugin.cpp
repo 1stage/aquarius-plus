@@ -1,4 +1,5 @@
 #include "AqKeyboardDefs.h"
+#include "CartPicker.h"
 #include "CorePlugin.h"
 #include "VcsVideo.h"
 
@@ -10,7 +11,12 @@
 namespace {
 struct Core {
     Vcs vcs{};
+    CartPicker picker;
+    std::array<uint8_t, vcsCartSize> cartridge{};
+    bool external = false;
     unsigned joystick = 0;
+    uint64_t keys = 0;
+    uint64_t newKeys = 0;
     bool selected = false;
     size_t length = 0;
     size_t replyOffset = 0;
@@ -19,21 +25,73 @@ struct Core {
     std::array<uint8_t, 2048> text{}, font{};
     std::array<uint8_t, 32> palette{};
 
-    Core() { reset(); }
+    explicit Core(const AqplusCoreHost &host) : picker(host) { reset(); }
 
     void reset() {
-        resetJoystickCart(vcs);
+        if (external)
+            vcsReset(&vcs, cartridge.data());
+        else
+            resetJoystickCart(vcs);
         joystick = 0;
+        keys = newKeys = 0;
     }
 
     void frame(int16_t *audio, unsigned frames) {
         if (audio)
             std::fill_n(audio, size_t{frames} * 2, int16_t{0});
+
+        const auto pressed = [&](int key) { return (newKeys & (uint64_t{1} << key)) != 0; };
+        if (picker.visible) {
+            if (pressed(KEY_Z)) {
+                picker.dismiss();
+            } else {
+                if (pressed(KEY_UP)) picker.move(-1);
+                if (pressed(KEY_DOWN)) picker.move(1);
+                if (pressed(KEY_PGUP)) picker.move(-17);
+                if (pressed(KEY_PGDN)) picker.move(17);
+                if (pressed(KEY_X) || pressed(KEY_RETURN)) picker.choose();
+                switch (picker.update()) {
+                case CartPicker::Result::demo:
+                    external = false;
+                    resetJoystickCart(vcs);
+                    picker.dismiss();
+                    break;
+                case CartPicker::Result::cartridge:
+                    tryCartridge();
+                    break;
+                case CartPicker::Result::pending: break;
+                }
+            }
+        } else if (pressed(KEY_R)) {
+            picker.show();
+        }
+        newKeys = 0;
+        if (picker.visible)
+            return;
         vcsFrame(&vcs, joystick);
     }
 
+    void tryCartridge() {
+        Vcs test{};
+        vcsReset(&test, picker.data.data());
+        for (int i = 0; i < 4; ++i) {
+            if (vcsFrame(&test, 0) && test.renderedLines >= 120 && test.hasSync) {
+                std::copy_n(picker.data.begin(), cartridge.size(), cartridge.begin());
+                vcs = test;
+                vcs.cart = cartridge.data();
+                external = true;
+                picker.dismiss();
+                return;
+            }
+        }
+        picker.status = "No usable picture. Try another ROM.";
+    }
+
     void pixels(void *buffer, int pitch) const {
-        vcsPixels(vcs, buffer, pitch);
+        if (picker.visible)
+            picker.pixels(buffer, pitch);
+        else
+            vcsPixels(vcs, buffer, pitch);
         std::array<uint32_t, 16> colors{};
         for (size_t i = 0; i < colors.size(); ++i) {
             const unsigned value = palette[2 * i] | (unsigned{palette[2 * i + 1]} << 8);
@@ -69,10 +127,16 @@ struct Core {
     }
 
     void updateJoystick() {
-        const auto pressed = [&](int key) { return (request[1 + key / 8] & (1 << (key % 8))) == 0; };
+        uint64_t latest = 0;
+        for (unsigned i = 0; i < 8; ++i)
+            latest |= uint64_t{static_cast<uint8_t>(~request[i + 1])} << (i * 8);
+        newKeys |= latest & ~keys;
+        keys = latest;
+        const auto pressed = [&](int key) { return (keys & (uint64_t{1} << key)) != 0; };
         joystick = (pressed(KEY_UP) ? vcsUp : 0) | (pressed(KEY_DOWN) ? vcsDown : 0) |
                    (pressed(KEY_LEFT) ? vcsLeft : 0) | (pressed(KEY_RIGHT) ? vcsRight : 0) |
-                   (pressed(KEY_SPACE) ? vcsFire : 0);
+                   (pressed(KEY_SPACE) ? vcsFire : 0) | (pressed(KEY_S) ? vcsSelect : 0) |
+                   (pressed(KEY_1) ? vcsConsoleReset : 0);
     }
 
     void write(const void *data, size_t size) {
@@ -113,7 +177,7 @@ struct Core {
 extern "C" __declspec(dllexport) const AqplusCorePlugin *aqplus_get_core_plugin(uint32_t hostAbi) {
     static const AqplusCorePlugin api{
         AQPLUS_CORE_PLUGIN_ABI,
-        [](const AqplusCoreHost *) -> void * { return new (std::nothrow) Core; },
+        [](const AqplusCoreHost *host) -> void * { return host ? new (std::nothrow) Core(*host) : nullptr; },
         [](void *core) { delete static_cast<Core *>(core); },
         [](void *core, int) { static_cast<Core *>(core)->reset(); },
         [](void *core, int16_t *audio, unsigned frames) { static_cast<Core *>(core)->frame(audio, frames); },

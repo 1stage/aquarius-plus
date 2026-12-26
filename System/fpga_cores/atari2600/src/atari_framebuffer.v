@@ -17,9 +17,6 @@ module atari_framebuffer (
 );
     // One BRAM word stores five full Atari color indices. A bank is 32 words
     // per line by 192 lines. The writer publishes only a complete bank.
-    localparam WORDS = 6144;
-    reg [34:0] frame0 [0:WORDS-1];
-    reg [34:0] frame1 [0:WORDS-1];
     reg published = 0;
     reg displayed = 0;
     (* ASYNC_REG = "TRUE" *) reg [1:0] display_sync = 0;
@@ -78,14 +75,6 @@ module atari_framebuffer (
         end
     end
 
-    always @(posedge tia_clk)
-        if (write_word && published)
-            frame0[write_address] <= {tia_color, packed_word};
-
-    always @(posedge tia_clk)
-        if (write_word && !published)
-            frame1[write_address] <= {tia_color, packed_word};
-
     wire [9:0] hpos, vpos;
     wire hsync, vsync, blank, hlast, vnewframe;
     aqp_video_timing timing (
@@ -133,13 +122,18 @@ module atari_framebuffer (
         end
     end
 
-    reg [34:0] word0, word1;
-    always @(posedge video_clk) begin
-        if (!displayed)
-            word0 <= frame0[read_address];
-        if (displayed)
-            word1 <= frame1[read_address];
-    end
+    wire [34:0] word0, word1;
+    wire [34:0] write_data = {tia_color, packed_word};
+    atari_frame_ram frame0 (
+        .write_clk(tia_clk), .write_address(write_address), .write_data(write_data),
+        .write_enable(write_word && published), .read_clk(video_clk), .read_address(read_address),
+        .read_enable(!displayed), .read_data(word0)
+    );
+    atari_frame_ram frame1 (
+        .write_clk(tia_clk), .write_address(write_address), .write_data(write_data),
+        .write_enable(write_word && !published), .read_clk(video_clk), .read_address(read_address),
+        .read_enable(displayed), .read_data(word1)
+    );
 
     reg [2:0] pixel_select;
     reg [2:0] timing_read;
@@ -163,6 +157,49 @@ module atari_framebuffer (
     end
 
     assign {video_hsync, video_vsync, video_de} = timing_palette;
+endmodule
+
+module atari_frame_ram (
+    input  wire        write_clk,
+    input  wire [12:0] write_address,
+    input  wire [34:0] write_data,
+    input  wire        write_enable,
+    input  wire        read_clk,
+    input  wire [12:0] read_address,
+    input  wire        read_enable,
+    output wire [34:0] read_data
+);
+    wire [2:0] write_page = write_address[12:10];
+    wire [2:0] read_page = read_address[12:10];
+    wire [34:0] page_data [0:5];
+    reg [2:0] registered_page = 0;
+    always @(posedge read_clk)
+        if (read_enable)
+            registered_page <= read_page;
+
+    // XST rounds a single 6144-word bank up and can spill it into slice LUTs.
+    // Six 1024-word pages of two BRAM-width halves use exactly 12 blocks.
+    genvar page;
+    generate for (page = 0; page < 6; page = page + 1) begin : pages
+        (* ram_style = "block" *) reg [17:0] low [0:1023];
+        (* ram_style = "block" *) reg [16:0] high [0:1023];
+        reg [34:0] data_out;
+        always @(posedge write_clk) begin
+            if (write_enable && write_page == page) begin
+                low[write_address[9:0]] <= write_data[17:0];
+                high[write_address[9:0]] <= write_data[34:18];
+            end
+        end
+        always @(posedge read_clk) begin
+            if (read_enable && read_page == page) begin
+                data_out[17:0] <= low[read_address[9:0]];
+                data_out[34:18] <= high[read_address[9:0]];
+            end
+        end
+        assign page_data[page] = data_out;
+    end endgenerate
+
+    assign read_data = registered_page < 6 ? page_data[registered_page] : 35'b0;
 endmodule
 
 `default_nettype wire

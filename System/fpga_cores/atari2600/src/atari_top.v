@@ -88,7 +88,8 @@ module atari_top (
         .clk(clk), .reset(booting), .sysinfo_core_type(8'h01), .sysinfo_flags(8'h00),
         .sysinfo_version_major(8'h00), .sysinfo_version_minor(8'h01),
         .core_name("Atari 2600 Test "),
-        .ebus_phi(tia_clk), .spibm_rddata(8'hFF), .spibm_a(), .spibm_wrdata(),
+        // The SPI state machine samples this divider bit in the clk domain.
+        .ebus_phi(tia_divider[3]), .spibm_rddata(8'hFF), .spibm_a(), .spibm_wrdata(),
         .spibm_wrdata_en(), .spibm_rd_n(), .spibm_wr_n(), .spibm_mreq_n(),
         .spibm_iorq_n(), .spibm_busreq_n(),
         .spi_msg_end(spi_msg_end), .spi_cmd(spi_cmd), .spi_rxdata(spi_rxdata),

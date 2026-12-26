@@ -267,3 +267,16 @@ TIMESPEC TS_tia    = PERIOD "ticker" 3.579545 MHz HIGH 50%;
 # The TIA/VGA crossing uses two-flop bank handshakes and dual-clock BRAM.
 TIMESPEC TS_tia_video = FROM "ticker" TO "vclk" TIG;
 TIMESPEC TS_video_tia = FROM "vclk" TO "ticker" TIG;
+
+# The stock overlay palette has an ESP-clocked write port and an asynchronous
+# read port. VGA samples the palette output on its own pixel clock.
+INST "overlay/palette/*" TNM = overlay_palette_writes;
+TIMESPEC TS_overlay_palette = FROM "overlay_palette_writes" TO "vclk" TIG;
+
+# ESP input updates enter the first joystick synchronizer stage. The reset
+# synchronizer asserts asynchronously and releases on the TIA clock.
+INST "joystick_meta*" TNM = joystick_sync_input;
+INST "cartridge_reset/dff*" TNM = cartridge_reset_sync;
+INST "cartridge_reset/reset_out" TNM = cartridge_reset_sync;
+TIMESPEC TS_esp_joystick = FROM "clk57" TO "joystick_sync_input" TIG;
+TIMESPEC TS_esp_reset = FROM "clk57" TO "cartridge_reset_sync" TIG;

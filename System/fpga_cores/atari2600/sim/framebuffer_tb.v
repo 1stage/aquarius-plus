@@ -11,7 +11,7 @@ module framebuffer_tb;
     wire picture, video_hsync, video_vsync, video_de;
     wire [6:0] color;
     atari_framebuffer dut (tia_clk, tia_hblank, tia_vblank, tia_vsync, tia_color,
-                           video_clk, video_hsync, video_vsync, video_de, picture, color);
+                           video_clk, video_hsync, video_vsync, video_de, , , picture, color);
 
     task send_frame(input integer seed, input integer line_count);
         integer x, y;

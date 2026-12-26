@@ -30,8 +30,10 @@ module board_tb;
     );
 
     always @(negedge sysclk) begin
-        if ({bus_address, bus_data, bus_control, expansion} !== {39{1'bz}})
+        if ({bus_address, bus_data, bus_control[4:0], expansion} !== {38{1'bz}})
             $fatal(1, "A shared bus pin was driven");
+        if (!dut.booting && bus_control[5] !== 1'b0)
+            $fatal(1, "An installed Z80 was not asked to release the bus");
         if ({ram_select, ram_write, cart_select} !== 3'b111)
             $fatal(1, "Off-chip memory was enabled");
         if ({hc1_ground, hc2_ground} !== 2'b00)
@@ -50,6 +52,16 @@ module board_tb;
                 #101 response[bit_index] = spi_miso;
                 #71 spi_clk = 0;
             end
+        end
+    endtask
+
+    task keyboard(input [63:0] matrix);
+        integer j;
+        begin
+            select(8'h10);
+            for (j = 0; j < 8; j = j + 1)
+                exchange(matrix[j*8 +: 8]);
+            deselect();
         end
     endtask
 
@@ -86,6 +98,18 @@ module board_tb;
         #1200;
         if (dut.joystick !== 5'b11110) $fatal(1, "Space did not map to fire");
 
+        keyboard(~(64'h1 << 55));
+        if (dut.help_requested !== 1'b1) $fatal(1, "Tab did not open Help");
+        keyboard(~(64'h1 << 55));
+        if (dut.help_requested !== 1'b1) $fatal(1, "Held Tab toggled Help again");
+        keyboard(64'hFFFFFFFFFFFFFFFF);
+        keyboard(~((64'h1 << 61) | (64'h1 << 55)));
+        if (dut.help_requested !== 1'b1) $fatal(1, "Ctrl+Tab toggled the Atari Help panel");
+        keyboard(64'hFFFFFFFFFFFFFFFF);
+        keyboard(~(64'h1 << 55));
+        if (dut.help_requested !== 1'b0) $fatal(1, "Tab did not close Help");
+        keyboard(~(64'h1 << 52));
+
         select(8'h11);
         exchange(8'hFD); // Controller 1 right.
         exchange(8'hFF);
@@ -113,7 +137,7 @@ module board_tb;
         exchange(8'hA5);
         deselect();
         #1200;
-        $display("PASS: stock ESP SPI core identification, inputs and reset with the physical buses idle");
+        $display("PASS: ESP core info, keyboard and controller input, Help shortcuts and reset without a bus grant");
         $finish;
     end
 
@@ -131,8 +155,10 @@ module BUFG(input I, output O);
 endmodule
 
 module atari_console(input clk, reset, input [4:0] joystick, output [6:0] color_index,
+                     input sram_active, sram_mirror, input [7:0] sram_data, output [11:0] sram_address,
                      output hblank, vblank, vsync);
     assign color_index = 0;
+    assign sram_address = 0;
     assign {hblank, vblank, vsync} = 3'b110;
 endmodule
 

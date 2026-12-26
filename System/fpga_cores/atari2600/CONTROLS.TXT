@@ -1,12 +1,14 @@
-ATARI 2600 FPGA TEST
+ATARI 2600 SD TEST
 
-Run goa26p.aqx from this directory.
+Run go2600.aqx from this directory.
+CART.BIN holds one 2 or 4 KiB cartridge.
+Tab opens or closes Help.
 Arrows move the two mirrored markers.
 Space or X changes the marker color.
 Controller 1 directions and fire work
 through the Aquarius+ controller map.
 
-Ctrl+Esc restarts Joystick Check.
+Ctrl+Esc restarts the active cartridge.
 Ctrl+Tab opens the Aquarius+ overlay.
 Choose Change active core, then
 Aquarius+ (built-in) to return.

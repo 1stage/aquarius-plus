@@ -9,6 +9,10 @@ entity atari_console is
         clk : in std_logic;
         reset : in std_logic;
         joystick : in std_logic_vector(4 downto 0);
+        sram_active : in std_logic;
+        sram_mirror : in std_logic;
+        sram_address : out std_logic_vector(11 downto 0);
+        sram_data : in std_logic_vector(7 downto 0);
         color_index : out std_logic_vector(6 downto 0);
         hblank : out std_logic;
         vblank : out std_logic;
@@ -29,9 +33,15 @@ begin
             if cpu_enable = '1' then
                 core_reset <= reset;
             end if;
-            rom_data <= cartridge(to_integer(unsigned(cpu_address(11 downto 0))));
+            if sram_active = '1' then
+                rom_data <= sram_data;
+            else
+                rom_data <= cartridge(to_integer(unsigned(cpu_address(11 downto 0))));
+            end if;
         end if;
     end process;
+
+    sram_address <= ('0' & cpu_address(10 downto 0)) when sram_mirror = '1' else cpu_address(11 downto 0);
 
     port_a <= joystick(4 downto 1) & "1111";
     port_b <= x"3F";  -- Both difficulty switches B, color, Select and Reset released.

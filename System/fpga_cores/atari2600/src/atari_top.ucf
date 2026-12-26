@@ -280,3 +280,10 @@ INST "cartridge_reset/dff*" TNM = cartridge_reset_sync;
 INST "cartridge_reset/reset_out" TNM = cartridge_reset_sync;
 TIMESPEC TS_esp_joystick = FROM "clk57" TO "joystick_sync_input" TIG;
 TIMESPEC TS_esp_reset = FROM "clk57" TO "cartridge_reset_sync" TIG;
+
+# Only the first stages of the status synchronizers sample the ESP clock.
+INST "cart_load_sync*" TNM = cartridge_status_sync;
+INST "cart_mirror_sync*" TNM = cartridge_status_sync;
+INST "help_meta*" TNM = help_status_sync;
+TIMESPEC TS_esp_cart_status = FROM "clk57" TO "cartridge_status_sync" TIG;
+TIMESPEC TS_esp_help_status = FROM "clk57" TO "help_status_sync" TIG;

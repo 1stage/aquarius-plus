@@ -12,6 +12,8 @@ module atari_framebuffer (
     output wire       video_hsync,
     output wire       video_vsync,
     output wire       video_de,
+    output reg  [9:0] video_x,
+    output reg  [9:0] video_y,
     output reg        picture = 0,
     output reg  [6:0] color
 );
@@ -138,12 +140,17 @@ module atari_framebuffer (
     reg [2:0] pixel_select;
     reg [2:0] timing_read;
     reg [2:0] timing_palette;
+    reg [9:0] x_read, y_read;
     wire [34:0] word = displayed ? word1 : word0;
     always @(posedge video_clk) begin
         pixel_select <= read_pixel;
         picture <= frame_valid && picture_row && picture_column;
         timing_read <= {hsync, vsync, !blank};
         timing_palette <= timing_read;
+        x_read <= hpos;
+        y_read <= vpos;
+        video_x <= x_read;
+        video_y <= y_read;
     end
 
     always @* begin

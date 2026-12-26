@@ -26,4 +26,14 @@ The first FPGA image passed ISE timing and pin review. From built-in Aquarius+, 
 
 **Reported on the board:** SD launch, VGA, cursor-key movement, Space fire, warm reset, and return to built-in BASIC all passed. Controller input and power-cycle recovery for this core are still open checks.
 
+### SD cartridge and Help test
+
+The second [Atari FPGA pilot](../fpga_cores/atari2600/README.md) uses the AQMS SRAM bus-grant convention. It stages a flat cartridge in external SRAM before selecting it and restarting the Atari CPU. ISE timing and the routed pin review passed.
+
+1. From built-in BASIC, enter `CD "/cores/2600sd"` and `RUN "go2600.aqx"`. With the original green-background test cartridge as `CART.BIN`, the two mirrored markers should appear on green after startup.
+2. Press **Tab** to see **SD CARTRIDGE ACTIVE**. Press **Tab** again to close Help. The arrows and **Space** should still move and change the markers.
+3. Press **Ctrl+Esc** to restart the green test, then use **Ctrl+Tab → Change active core → Aquarius+ (built-in)** to return to BASIC.
+
+The physical SD cartridge and Help checks are pending.
+
 Before putting an Atari bitstream on a physical card, match the FPGA target and pin constraints to the board revision. Review pin idle states and direction, especially shared ESP and SRAM signals, and review the Spartan-6 implementation and timing reports. Use temporary FPGA loading through the existing `ESPCMD_LOADFPGA` (`$40`) path, as [AQMS](../fpga_cores/aqms/README.md) does. Preserve stock ESP firmware and built-in core recovery.

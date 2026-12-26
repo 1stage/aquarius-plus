@@ -12,7 +12,9 @@ With Python 3, GHDL, and Icarus Verilog on `PATH`, run `python build.py sim` fro
 - The Verilog framebuffer produces integer 3× horizontal and 2× vertical scaling, drops incomplete frames, and swaps complete banks during blanking.
 - The Verilog board interface responds to the stock ESP core-info, keyboard, controller, and reset transactions. The test also issues an ESP memory write and observes inactive external memory selects and a high-impedance shared bus. The test substitutes clock primitives and the VHDL endpoints for this part.
 
-The GHDL 5.1.1 synthesized console also passed a combined simulation with the Aquarius+ framebuffer. ISE 14.7 placed, routed, and generated the hardware image with zero timing errors and zero bitstream DRC errors. The routed design uses 1,434 of 5,720 slice LUTs and 30 of 32 block RAMs. The 99 routed pad positions and LVTTL settings match stock AQMS, and all 39 shared bus and expansion lines are input-only. The routed netlist confirms that external memory selects stay inactive, the controller return pins stay low, and SPI chip select controls the MISO output enable. On-board testing is pending.
+The GHDL 5.1.1 synthesized console also passed a combined simulation with the Aquarius+ framebuffer. ISE 14.7 placed, routed, and generated the hardware image with zero timing errors and zero bitstream DRC errors. The routed design uses 1,434 of 5,720 slice LUTs and 30 of 32 block RAMs. The 99 routed pad positions and LVTTL settings match stock AQMS, and all 39 shared bus and expansion lines are input-only. The routed netlist confirms that external memory selects stay inactive, the controller return pins stay low, and SPI chip select controls the MISO output enable.
+
+The [first test on the Aquarius+ board](../../docs/CORE_HARDWARE_SMOKE_TESTS.md#atari-2600-hardware-bring-up) passed. The SD launcher started the joystick cartridge, VGA showed both mirrored markers, the arrow keys moved them, and Space changed their color. Ctrl+Esc restarted the diagnostic, and the overlay returned the board to built-in BASIC.
 
 ## Build and package for hardware
 

@@ -53,13 +53,14 @@ jobs:
               raise SystemExit(f"Expected firmware version {expected}, got {version}.")
           print(f"Verified firmware version {version}.")
           PY
+          mkdir -p "$RUNNER_TEMP/aqplus-firmware-candidate"
+          cp aquarius-plus.bin "$RUNNER_TEMP/aqplus-firmware-candidate/"
+          cd "$RUNNER_TEMP/aqplus-firmware-candidate"
           sha256sum aquarius-plus.bin > SHA256SUMS.txt
 
       - name: Upload the SD update candidate and checksum
         uses: actions/upload-artifact@v7
         with:
           name: AquariusPlus-Firmware-${{ env.FIRMWARE_VERSION == 'V1.8' && 'DEV' || env.FIRMWARE_VERSION }}-${{ github.sha }}
-          path: |
-            System/esp32/build/aquarius-plus.bin
-            System/esp32/build/SHA256SUMS.txt
+          path: ${{ runner.temp }}/aqplus-firmware-candidate/
           if-no-files-found: error

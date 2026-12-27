@@ -3,6 +3,7 @@ on:
   push:
     tags:
       - "V*.*"
+      - "!V1.8a"
 
 name: Build Aquarius+ emulator for macOS
 run-name: Aquarius+ emulator for macOS ${{ github.ref_name }} ${{ github.event.repository.pushed_at }}

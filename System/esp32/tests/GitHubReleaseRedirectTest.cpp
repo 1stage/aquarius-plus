@@ -16,6 +16,12 @@ int main() {
         parseLatestReleaseRedirect("https://github.com/fvdhoef/aquarius-plus/releases/tag/V1.8", upstreamReleases);
     assert(stable.state == LatestReleaseState::Found);
     assert(stable.tag == "V1.8");
+
+    const auto transition =
+        parseLatestReleaseRedirect("https://github.com/1stage/aquarius-plus/releases/tag/V1.8a", forkReleases);
+    assert(transition.state == LatestReleaseState::Found);
+    assert(transition.tag == "V1.8a");
+
     const auto development =
         parseLatestReleaseRedirect("https://github.com/1stage/aquarius-plus/releases/tag/V1.dev", forkReleases);
     assert(development.state == LatestReleaseState::Found);

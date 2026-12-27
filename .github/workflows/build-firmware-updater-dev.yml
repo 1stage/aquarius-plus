@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - firmware-updater-dev
+      - release/v1.8a-transition
 
 permissions:
   contents: read
@@ -11,6 +12,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      FIRMWARE_VERSION: ${{ github.ref_name == 'release/v1.8a-transition' && 'V1.8a' || 'V1.8' }}
     steps:
       - name: Check out the firmware sources
         uses: actions/checkout@v6
@@ -18,8 +21,8 @@ jobs:
           submodules: false
           persist-credentials: false
 
-      - name: Keep the firmware version visible to BASIC at V1.8
-        run: printf 'V1.8\n' > System/esp32/version.txt
+      - name: Set the firmware version reported to BASIC
+        run: printf '%s\n' "$FIRMWARE_VERSION" > System/esp32/version.txt
 
       - name: Test GitHub release redirects
         run: |
@@ -34,9 +37,29 @@ jobs:
           target: esp32s3
           path: System/esp32
 
-      - name: Upload the development SD update image
+      - name: Verify the embedded firmware version and write the checksum
+        working-directory: System/esp32/build
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+
+          header = Path("aquarius-plus.bin").read_bytes()[:80]
+          if header[:1] != b"\xe9" or header[32:36] != b"\x32\x54\xcd\xab":
+              raise SystemExit("The SD update image has no valid ESP app descriptor.")
+          version = header[48:80].split(b"\0", 1)[0].decode("ascii")
+          expected = os.environ["FIRMWARE_VERSION"]
+          if version != expected:
+              raise SystemExit(f"Expected firmware version {expected}, got {version}.")
+          print(f"Verified firmware version {version}.")
+          PY
+          sha256sum aquarius-plus.bin > SHA256SUMS.txt
+
+      - name: Upload the SD update candidate and checksum
         uses: actions/upload-artifact@v7
         with:
-          name: AquariusPlus-Firmware-DEV-${{ github.sha }}
-          path: System/esp32/build/aquarius-plus.bin
+          name: AquariusPlus-Firmware-${{ env.FIRMWARE_VERSION == 'V1.8' && 'DEV' || env.FIRMWARE_VERSION }}-${{ github.sha }}
+          path: |
+            System/esp32/build/aquarius-plus.bin
+            System/esp32/build/SHA256SUMS.txt
           if-no-files-found: error

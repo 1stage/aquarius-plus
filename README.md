@@ -2,9 +2,21 @@
 
 **Next-generation Z80-based retro computer system**
 
+Aquarius+ development continues here under `1stage`. Frank van den Hoef’s original repository and release history remain available. [Original project archive](https://github.com/fvdhoef/aquarius-plus)
+
 ## Documentation
 
-For documentation, please take a look at the [Wiki](https://github.com/fvdhoef/aquarius-plus/wiki).
+- [Aquarius+ Wiki](https://github.com/1stage/aquarius-plus/wiki)
+- [User Guide](https://github.com/1stage/aquarius-plus/wiki/AquariusPlus-User-Guide)
+- [Developer Guide](https://github.com/1stage/aquarius-plus/wiki/Developer-Guide)
+
+## Releases
+
+Keep using your current firmware until a stable 1stage migration release is available for your board.
+
+- Stock V1.8 and earlier downloads. [Archived releases](https://github.com/fvdhoef/aquarius-plus/releases)
+- Future firmware, emulator builds, and SD card packages. [1stage Releases](https://github.com/1stage/aquarius-plus/releases)
+- Help picking a download or rolling back. [Release and rollback guide](EndUser/RELEASES_AND_ROLLBACK.md)
 
 ## Abstract:
 

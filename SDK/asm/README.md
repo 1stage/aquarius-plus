@@ -2,4 +2,4 @@
 
 ## Documentation
 
-For documentation, please take a look at the [Wiki](https://github.com/fvdhoef/aquarius-plus/wiki/Software%20Development%20Kit).
+For development tools and programming references, see the [Developer Guide](https://github.com/1stage/aquarius-plus/wiki/Developer-Guide).

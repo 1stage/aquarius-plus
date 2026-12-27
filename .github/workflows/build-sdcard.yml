@@ -3,6 +3,7 @@ on:
   push:
     tags:
       - "V*.*"
+      - "!V1.8a"
 
 name: Build Aquarius+ SD card archive
 run-name: Aquarius+ SD card archive ${{ github.ref_name }} ${{ github.event.repository.pushed_at }}

@@ -11,7 +11,8 @@ static inline std::string toUpper(std::string s) {
 #endif
 #endif
 
-VFSContext::VFSContext() {
+VFSContext::VFSContext(bool workerOnly, std::string initialPath)
+    : initialPath(std::move(initialPath)), currentPath(this->initialPath), workerOnly(workerOnly) {
     for (int i = 0; i < MAX_FDS; i++) {
         fdVfs[i] = nullptr;
         fds[i]   = 0;
@@ -24,6 +25,10 @@ VFSContext::VFSContext() {
 
 std::string VFSContext::resolvePath(std::string path, VFS **vfs, std::string *wildCard) {
     *vfs = getSDCardVFS();
+    if (workerOnly && path.find(':') != std::string::npos) {
+        *vfs = nullptr;
+        return {};
+    }
 
     if (startsWith(path, "http://") || startsWith(path, "https://")) {
         *vfs = getHttpVFS();
@@ -108,6 +113,10 @@ std::string VFSContext::resolvePath(std::string path, VFS **vfs, std::string *wi
             result += '/';
         result += part;
     }
+    if (workerOnly && !isWorkerSDPathAllowed(result)) {
+        *vfs = nullptr;
+        return {};
+    }
     return result;
 }
 
@@ -152,7 +161,7 @@ static bool wildcardMatch(const std::string &text, const std::string &pattern) {
 
 void VFSContext::reset() {
     closeAll();
-    currentPath.clear();
+    currentPath = initialPath;
 }
 
 void VFSContext::closeAll() {
@@ -422,6 +431,18 @@ int VFSContext::chdir(const std::string &pathArg) {
     }
     return result;
 }
+
+#ifdef EMULATOR
+std::string VFSContext::resolveSDCardHostPath(const std::string &pathArg, std::string *normalizedPath) {
+    VFS *vfs;
+    auto path = resolvePath(pathArg, &vfs);
+    if (vfs != getSDCardVFS())
+        return {};
+    if (normalizedPath)
+        *normalizedPath = path;
+    return getSDCardHostPath(path);
+}
+#endif
 
 int VFSContext::stat(const std::string &pathArg, struct stat *st) {
     VFS *vfs  = nullptr;

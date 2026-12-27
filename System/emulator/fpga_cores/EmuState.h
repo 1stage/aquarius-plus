@@ -7,6 +7,8 @@
 
 class EmuState {
 public:
+    virtual ~EmuState() = default;
+
     static std::shared_ptr<EmuState> get();
     static void                      loadCore(const std::string &name);
 
@@ -22,6 +24,7 @@ public:
     virtual void fileMenu() {}
     virtual void pasteText(const std::string &str) {}
     virtual bool pasteIsDone() { return true; }
+    virtual const char *coreFailure() const { return nullptr; }
 
     virtual bool getDebuggerEnabled() { return enableDebugger; };
     virtual void setDebuggerEnabled(bool en) { enableDebugger = en; };

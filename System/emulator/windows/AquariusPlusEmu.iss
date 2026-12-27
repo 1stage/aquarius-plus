@@ -4,7 +4,7 @@
 #define MyAppName "Aquarius+ emulator"
 #define MyAppVersion "1.x"
 #define MyAppPublisher "Aquarius+ team"
-#define MyAppURL "https://github.com/fvdhoef/aquarius-plus"
+#define MyAppURL "https://github.com/1stage/aquarius-plus"
 #define MyAppExeName "aqplus-emu.exe"
 
 [Setup]
@@ -45,6 +45,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\build\Release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build\Release\aqplus-core-worker.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "SDL2-2.0.20\lib\x64\SDL2.dll"; DestDir: "{app}"; Flags: ignoreversion
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 

@@ -7,6 +7,8 @@
 #endif
 #include "UI.h"
 #include "Config.h"
+#include <cstdlib>
+#include <filesystem>
 
 int main(int argc, char *argv[]) {
     std::string basePath = SDL_GetBasePath();
@@ -14,6 +16,16 @@ int main(int argc, char *argv[]) {
 
     // Get app data path
     std::string appDataPath;
+    const char *profilePath = std::getenv("AQPLUS_EMU_PROFILE");
+    if (profilePath && *profilePath) {
+        std::error_code error;
+        std::filesystem::create_directories(profilePath, error);
+        if (error) {
+            fprintf(stderr, "Cannot create emulator profile directory: %s\n", profilePath);
+            return 1;
+        }
+        appDataPath = profilePath;
+    } else {
 #ifndef _WIN32
     {
         std::string homeDir = getpwuid(getuid())->pw_dir;
@@ -35,6 +47,7 @@ int main(int argc, char *argv[]) {
         mkdir(appDataPath.c_str());
     }
 #endif
+    }
 
     auto config = Config::instance();
     config->init(appDataPath);

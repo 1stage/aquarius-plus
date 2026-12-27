@@ -4,7 +4,7 @@ This section contains the information that end users would be most interested in
 
 For setup and everyday use, see the [Aquarius+ User Guide](https://github.com/1stage/aquarius-plus/wiki/AquariusPlus-User-Guide).
 
-For firmware, emulator builds, and SD card downloads, see the [release and rollback guide](RELEASES_AND_ROLLBACK.md).
+To install V1.8a and set up future GitHub firmware updates, see the [V1.8a installation guide](RELEASES_AND_ROLLBACK.md).
 
 ## File Structure
 

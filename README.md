@@ -12,11 +12,10 @@ Aquarius+ development continues here under `1stage`. Frank van den Hoef’s orig
 
 ## Releases
 
-Keep using your current firmware until a stable 1stage migration release is available for your board.
+Install **V1.8a** once from an SD card to switch your Aquarius+ to 1stage firmware updates. After installing it, use **System update from GitHub** for later updates. [V1.8a installation guide](EndUser/RELEASES_AND_ROLLBACK.md)
 
-- Stock V1.8 and earlier downloads. [Archived releases](https://github.com/fvdhoef/aquarius-plus/releases)
-- Future firmware, emulator builds, and SD card packages. [1stage Releases](https://github.com/1stage/aquarius-plus/releases)
-- Help picking a download or rolling back. [Release and rollback guide](EndUser/RELEASES_AND_ROLLBACK.md)
+- V1.8a firmware and later updates. [1stage Releases](https://github.com/1stage/aquarius-plus/releases)
+- V1.8 firmware, emulator and SD card packages, and earlier downloads. [Archived releases](https://github.com/fvdhoef/aquarius-plus/releases)
 
 ## Abstract:
 

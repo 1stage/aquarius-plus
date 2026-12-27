@@ -1,29 +1,25 @@
-# Aquarius+ releases and rollback
+# Update your Aquarius+ to V1.8a
 
-Keep using your current firmware during the repository handoff. If you need a fresh copy of stock V1.8, download it from the [V1.8 release page](https://github.com/fvdhoef/aquarius-plus/releases/tag/V1.8).
+Install V1.8a from an SD card once. After that, your Aquarius+ can download future firmware updates from the 1stage repository.
 
 ## Find your download
 
-| Release | Downloads |
+| Firmware version | Downloads |
 | --- | --- |
 | V1.8 and earlier | [Archived Aquarius+ releases](https://github.com/fvdhoef/aquarius-plus/releases) |
-| Releases published after the handoff | [1stage Aquarius+ releases](https://github.com/1stage/aquarius-plus/releases) |
+| V1.8a (Repo Transition) | [V1.8a firmware release](https://github.com/1stage/aquarius-plus/releases/tag/V1.8a) |
 
-Open the release for the version you want and use its **Assets** list. Choose the firmware for your board, the emulator for your platform, or the matching SD card ZIP.
+## Install V1.8a from SD
 
-## Install or roll back firmware from SD
+1. On the Aquarius+, open **Ctrl+Tab → Version** and check the version under **ESP**. If it shows V1.8a or later, go to [Future updates](#future-updates).
+2. Back up your SD card. Download `aquarius-plus.bin` from the **Assets** list on the [V1.8a release page](https://github.com/1stage/aquarius-plus/releases/tag/V1.8a). Copy it to the top level of the SD card, outside any folder.
+3. Open **Ctrl+Tab → ESP settings → System update from SD card** and wait for the Aquarius+ to restart.
+4. Open **Ctrl+Tab → Version** again and confirm that **ESP** shows **V1.8a**.
 
-1. Check your board revision and current firmware version, and back up the SD card.
-2. Download `aquarius-plus.bin` for the target release and copy it to the root of the SD card. If the historical release supplies a firmware ZIP, follow that release’s installation instructions.
-3. On the Aquarius+, open **Ctrl+Tab → ESP settings → System update from SD card**. Let the update finish and the board restart.
-4. Open **Ctrl+Tab → Version** and check the installed firmware version under **ESP**. If you want to use the BASIC ROM bundled with the firmware, move any SD-root `sysrom.bin` override aside and restart.
+## Future updates
 
-Installing stock V1.8 also restores the archived repository as the board’s GitHub update source. [Hardware update instructions](https://github.com/1stage/aquarius-plus/wiki/AquariusPlus-User-Guide-%E2%80%90-Setting-Up-the-System#hardware-updates)
+Open **Ctrl+Tab → ESP settings → System update from GitHub**. Select the version shown if it is newer than the one you have installed. The updater checks the [1stage Releases page](https://github.com/1stage/aquarius-plus/releases).
 
-## Switch to 1stage when a migration release is available
+## Roll back to older firmware
 
-Stock V1.8 checks the archived repository when you choose **System update from GitHub**. Once the [1stage Releases page](https://github.com/1stage/aquarius-plus/releases) offers a stable migration firmware for your board, follow that release’s instructions to install it from SD. After the board reboots into the migration firmware, its GitHub updater will check 1stage for later releases.
-
-## Roll back the emulator
-
-Download the emulator for your platform from the target release. On Windows, extract the portable ZIP into its own directory. Use the bundled SD folder or the matching `AquariusPlusDisk` ZIP if the release supplies it separately. Keep a backup of your projects and saves before opening them in an older emulator.
+Put the [stock V1.8 `aquarius-plus.bin`](https://github.com/fvdhoef/aquarius-plus/releases/download/V1.8/aquarius-plus.bin) at the top level of the SD card and choose **Ctrl+Tab → ESP settings → System update from SD card**. After restarting, check for **V1.8** under **ESP**. Stock V1.8 checks Frank’s archived repository for GitHub updates. For an earlier release, follow the instructions on its [release page](https://github.com/fvdhoef/aquarius-plus/releases).

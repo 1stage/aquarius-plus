@@ -1,5 +1,5 @@
-name: Windows x64 core approval
-description: Submit a core package for review and signing.
+name: Core approval
+description: Submit an Aquarius+ core package for review.
 title: "[Core approval] "
 labels: ["core-approval"]
 assignees: ["1stage"]
@@ -19,7 +19,7 @@ body:
     id: package
     attributes:
       label: Package download link
-      description: Link the ZIP archive you tested and want reviewed.
+      description: Link the package archive you tested and want reviewed.
     validations:
       required: true
   - type: input
@@ -31,6 +31,8 @@ body:
     id: testing
     attributes:
       label: Build and test notes
-      description: Include the emulator build you tested, the steps to open the core, and any known limitations.
+      description: >-
+        List what you tested on (hardware model and firmware version, emulator version, or both).
+        Include launch steps and any known limitations.
     validations:
       required: true

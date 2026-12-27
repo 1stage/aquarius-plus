@@ -1,9 +1,9 @@
-name: Build Aquarius+ updater development firmware
+name: Build Aquarius+ LAN OTA test firmware
 
 on:
   push:
     branches:
-      - firmware-updater-dev
+      - firmware-ota-staging
 
 permissions:
   contents: read
@@ -37,6 +37,6 @@ jobs:
       - name: Upload the development SD update image
         uses: actions/upload-artifact@v7
         with:
-          name: AquariusPlus-Firmware-DEV-${{ github.sha }}
+          name: AquariusPlus-Firmware-OTA-DEV-${{ github.sha }}
           path: System/esp32/build/aquarius-plus.bin
           if-no-files-found: error

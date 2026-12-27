@@ -7,6 +7,8 @@
 #include <esp_https_ota.h>
 #include <nvs_flash.h>
 
+extern const char otaStagingCa[] asm("_binary_ota_staging_ca_pem_start");
+
 static esp_err_t http_evt_cb(esp_http_client_event_t *evt) {
     if (evt->event_id == HTTP_EVENT_ON_HEADER && strcasecmp(evt->header_key, "Location") == 0) {
         void *userData = nullptr;
@@ -27,11 +29,11 @@ void GitHubUpdateMenu::onEnter() {
     {
         esp_http_client_config_t cfg = {
             .url                   = CONFIG_GITHUB_BASE_URL "/releases/latest",
+            .cert_pem              = otaStagingCa,
             .timeout_ms            = 5000,
             .disable_auto_redirect = true,
             .event_handler         = http_evt_cb,
             .user_data             = &latestRelease,
-            .use_global_ca_store   = true,
         };
         esp_http_client_handle_t client = esp_http_client_init(&cfg);
         if (client != nullptr) {
@@ -85,10 +87,10 @@ void GitHubUpdateMenu::doUpdate(const char *tag) {
 
     esp_http_client_config_t http_config = {
         .url                 = url.c_str(),
+        .cert_pem            = otaStagingCa,
         .timeout_ms          = 5000,
         .buffer_size         = 64 * 1024,
         .buffer_size_tx      = 10 * 1024,
-        .use_global_ca_store = true,
         .keep_alive_enable   = true,
     };
     esp_https_ota_config_t ota_config = {

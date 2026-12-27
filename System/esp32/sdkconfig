@@ -981,7 +981,7 @@ CONFIG_UARTPROTOCOL_BAUDRATE=3579545
 # default:
 CONFIG_FPGA_SPI_SPEED_HZ=1000000
 # default:
-CONFIG_GITHUB_BASE_URL="https://github.com/1stage/aquarius-plus"
+CONFIG_GITHUB_BASE_URL="https://192.168.4.115:18443/1stage/aquarius-plus"
 # default:
 CONFIG_UPDATE_FILE_NAME="aquarius-plus.bin"
 # default:

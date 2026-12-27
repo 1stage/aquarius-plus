@@ -56,6 +56,8 @@ idf_component_register(
     EMBED_FILES
         "assets/ovl_font.chr"
         "assets/romfs.bin"
+    EMBED_TXTFILES
+        "assets/ota_staging_ca.pem"
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-missing-field-initializers)

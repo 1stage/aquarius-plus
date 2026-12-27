@@ -1,0 +1,36 @@
+name: Windows x64 core approval
+description: Submit a core package for review and signing.
+title: "[Core approval] "
+labels: ["core-approval"]
+assignees: ["1stage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Submit one finished core package per request. Issues and their links are public.
+  - type: input
+    id: core
+    attributes:
+      label: Core name and version
+      placeholder: ZX128 1.2
+    validations:
+      required: true
+  - type: input
+    id: package
+    attributes:
+      label: Package download link
+      description: Link the ZIP archive you tested and want reviewed.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Source or project link
+      description: Link the source revision or project page if available.
+  - type: textarea
+    id: testing
+    attributes:
+      label: Build and test notes
+      description: Include the emulator build you tested, the steps to open the core, and any known limitations.
+    validations:
+      required: true

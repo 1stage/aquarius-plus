@@ -2,9 +2,22 @@
 
 **Next-generation Z80-based retro computer system**
 
+Aquarius+ development continues here under `1stage`. [Frank van den Hoef’s original repository](https://github.com/fvdhoef/aquarius-plus)
+
+## Update to V1.8a
+
+Install V1.8a from an SD card once to switch your Aquarius+ to firmware updates from 1stage. For later updates, use **System update from GitHub**.
+
+- [Download V1.8a firmware](https://github.com/1stage/aquarius-plus/releases/download/V1.8a/aquarius-plus.bin)
+- [SD installation guide](https://github.com/1stage/aquarius-plus/blob/V1.8a/EndUser/RELEASES_AND_ROLLBACK.md)
+- [V1.8a release notes and checksum](https://github.com/1stage/aquarius-plus/releases/tag/V1.8a)
+- [V1.8 emulator and SD card packages](https://github.com/fvdhoef/aquarius-plus/releases/tag/V1.8)
+
 ## Documentation
 
-For documentation, please take a look at the [Wiki](https://github.com/fvdhoef/aquarius-plus/wiki).
+- [Aquarius+ Wiki](https://github.com/1stage/aquarius-plus/wiki)
+- [User Guide](https://github.com/1stage/aquarius-plus/wiki/AquariusPlus-User-Guide)
+- [Developer Guide](https://github.com/1stage/aquarius-plus/wiki/Developer-Guide)
 
 ## Abstract:
 

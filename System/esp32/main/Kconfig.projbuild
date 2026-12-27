@@ -16,7 +16,7 @@ menu "* Firmware settings *"
 
     config GITHUB_BASE_URL
         string "GitHub base URL"
-        default "https://github.com/fvdhoef/aquarius-plus"
+        default "https://github.com/1stage/aquarius-plus"
         help
             Base URL of GitHub project.
     

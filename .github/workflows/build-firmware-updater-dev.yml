@@ -1,0 +1,36 @@
+name: Build Aquarius+ updater development firmware
+
+on:
+  push:
+    branches:
+      - firmware-updater-dev
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the firmware sources
+        uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Keep the firmware version visible to BASIC at V1.8
+        run: printf 'V1.8\n' > System/esp32/version.txt
+
+      - name: Build ESP32-S3 firmware
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.0.2
+          target: esp32s3
+          path: System/esp32
+
+      - name: Upload the development SD update image
+        uses: actions/upload-artifact@v7
+        with:
+          name: AquariusPlus-Firmware-DEV-${{ github.sha }}
+          path: System/esp32/build/aquarius-plus.bin
+          if-no-files-found: error

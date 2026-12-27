@@ -21,6 +21,12 @@ jobs:
       - name: Keep the firmware version visible to BASIC at V1.8
         run: printf 'V1.8\n' > System/esp32/version.txt
 
+      - name: Test GitHub release redirects
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -ISystem/esp32/main/DisplayOverlay \
+            System/esp32/tests/GitHubReleaseRedirectTest.cpp -o "$RUNNER_TEMP/github-release-redirect-test"
+          "$RUNNER_TEMP/github-release-redirect-test"
+
       - name: Build ESP32-S3 firmware
         uses: espressif/esp-idf-ci-action@v1
         with:

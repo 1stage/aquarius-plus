@@ -1,4 +1,5 @@
 #include "GitHubUpdateMenu.h"
+#include "GitHubReleaseRedirect.h"
 
 #include <esp_ota_ops.h>
 #include <esp_app_format.h>
@@ -7,17 +8,12 @@
 #include <nvs_flash.h>
 
 static esp_err_t http_evt_cb(esp_http_client_event_t *evt) {
-    if (evt->event_id == HTTP_EVENT_ON_HEADER) {
-        if (strcasecmp(evt->header_key, "Location") == 0) {
-            char *tag = strrchr(evt->header_value, '/');
-            if (tag) {
-                tag += 1;
-                char *latestTag;
-                esp_http_client_get_user_data(evt->client, (void **)&latestTag);
-                if (latestTag)
-                    snprintf(latestTag, LATEST_TAG_LEN, "%s", tag);
-            }
-        }
+    if (evt->event_id == HTTP_EVENT_ON_HEADER && strcasecmp(evt->header_key, "Location") == 0) {
+        void *userData = nullptr;
+        esp_http_client_get_user_data(evt->client, &userData);
+        if (userData != nullptr)
+            *static_cast<LatestRelease *>(userData) =
+                parseLatestReleaseRedirect(evt->header_value, CONFIG_GITHUB_BASE_URL "/releases");
     }
     return ESP_OK;
 }
@@ -25,7 +21,7 @@ static esp_err_t http_evt_cb(esp_http_client_event_t *evt) {
 void GitHubUpdateMenu::onEnter() {
     drawMessage("Getting latest release");
 
-    latestTag[0] = 0;
+    LatestRelease latestRelease;
 
     // Get tag of latest release
     {
@@ -34,31 +30,37 @@ void GitHubUpdateMenu::onEnter() {
             .timeout_ms            = 5000,
             .disable_auto_redirect = true,
             .event_handler         = http_evt_cb,
-            .user_data             = latestTag,
+            .user_data             = &latestRelease,
             .use_global_ca_store   = true,
         };
         esp_http_client_handle_t client = esp_http_client_init(&cfg);
-        esp_err_t                err    = esp_http_client_open(client, 0);
-        if (err == ESP_OK) {
-            esp_http_client_fetch_headers(client);
-            esp_http_client_close(client);
+        if (client != nullptr) {
+            if (esp_http_client_open(client, 0) == ESP_OK) {
+                const auto headerResult = esp_http_client_fetch_headers(client);
+                const int status = esp_http_client_get_status_code(client);
+                if (headerResult < 0 || status < 300 || status >= 400)
+                    latestRelease = {};
+                esp_http_client_close(client);
+            }
+            esp_http_client_cleanup(client);
         }
-        esp_http_client_cleanup(client);
     }
 
-    if (!latestTag[0]) {
+    if (latestRelease.state == LatestReleaseState::NoStableRelease) {
+        items.emplace_back(MenuItemType::subMenu, "No stable release available.");
+    } else if (latestRelease.state == LatestReleaseState::FetchError) {
         items.emplace_back(MenuItemType::subMenu, "Error fetching latest version.");
     } else {
-        auto &item   = items.emplace_back(MenuItemType::subMenu, latestTag);
-        item.onEnter = [this]() {
-            doUpdate(latestTag);
+        auto &item   = items.emplace_back(MenuItemType::subMenu, latestRelease.tag);
+        item.onEnter = [this, tag = latestRelease.tag]() {
+            doUpdate(tag.c_str());
         };
     }
     items.emplace_back(MenuItemType::separator);
     {
         auto &item   = items.emplace_back(MenuItemType::subMenu, "Specific version");
-        item.onEnter = [&]() {
-            std::string tag = latestTag;
+        item.onEnter = [this, defaultTag = latestRelease.tag]() {
+            std::string tag = defaultTag;
             if (!editString("Enter firmware version (GitHub tag)", tag, 20)) {
                 setExitMenu();
                 return;

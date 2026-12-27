@@ -45,9 +45,11 @@ public:
 
                     int fd = vfsCtx->open(FO_RDONLY, "/cores/" + dee1.filename + "/" + dee2.filename + "info");
                     if (fd >= 0) {
-                        char tmp[32];
-                        if (vfsCtx->readline(fd, 32, tmp) >= 0) {
-                            item.name = tmp;
+                        char tmp[128];
+                        if (vfsCtx->readline(fd, sizeof(tmp), tmp) >= 0) {
+                            auto label = trim(tmp);
+                            if (!label.empty())
+                                item.name = std::move(label);
                         }
                         vfsCtx->close(fd);
                     }
@@ -59,15 +61,17 @@ public:
         return result;
     }
 
-    void loadCore(const char *path) {
+    static void loadCore(std::string path) {
+        if (!FpgaCore::loadCore(path.c_str()))
+            return;
+
         nvs_handle_t h;
         if (nvs_open("settings", NVS_READWRITE, &h) == ESP_OK) {
-            if (nvs_set_str(h, "core", path) == ESP_OK) {
+            if (nvs_set_str(h, "core", path.c_str()) == ESP_OK) {
                 nvs_commit(h);
             }
             nvs_close(h);
         }
-        FpgaCore::loadCore(path);
     }
 
     void onUpdate() override {
@@ -77,8 +81,10 @@ public:
 
         for (auto &core : cores) {
             auto &item   = items.emplace_back(MenuItemType::subMenu, core.name);
-            auto  path   = core.path;
-            item.onEnter = [this, path]() { loadCore(path.c_str()); };
+            item.onEnter = [name = core.name, path = core.path]() {
+                if (Menu::confirmCoreSwitch(name))
+                    loadCore(path);
+            };
         }
     }
 };

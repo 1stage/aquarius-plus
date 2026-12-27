@@ -23,6 +23,7 @@
 
 #include "lodepng.h"
 #include "FpgaCore.h"
+#include "DisplayOverlay/DisplayOverlay.h"
 
 extern "C" void app_main(void);
 
@@ -54,7 +55,12 @@ public:
         }
 
         // Create main window
-        window = SDL_CreateWindow("Aquarius+ emulator", config->wndPosX, config->wndPosY, config->wndWidth, config->wndHeight, SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_RESIZABLE);
+#ifdef AQPLUS_MARK_TEST_BUILD
+        const char *windowTitle = "Aquarius+ emulator [TEST BUILD]";
+#else
+        const char *windowTitle = "Aquarius+ emulator";
+#endif
+        window = SDL_CreateWindow(windowTitle, config->wndPosX, config->wndPosY, config->wndWidth, config->wndHeight, SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_RESIZABLE);
         if (window == nullptr) {
             fprintf(stderr, "SDL_CreateWindow Error: %s\n", SDL_GetError());
             SDL_Quit();
@@ -173,6 +179,15 @@ public:
         bool done = false;
         while (!done) {
             auto emuState = EmuState::get();
+            if (emuState) {
+                if (const auto error = emuState->coreFailure()) {
+                    const bool recovered = static_cast<bool>(FpgaCore::loadAqPlus());
+                    getDisplayOverlay()->reportCoreLoadError(
+                        std::string(error) + (recovered ? "\nReturned to built-in Aquarius+."
+                                                        : "\nBuilt-in Aquarius+ could not start."));
+                    emuState = EmuState::get();
+                }
+            }
 
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
@@ -491,7 +506,8 @@ public:
                         (io.MouseDown[1] ? 2 : 0) |
                         (io.MouseDown[2] ? 4 : 0);
 
-                    FpgaCore::get()->mouseReport((int)pos.x, (int)pos.y, buttonMask, (int)io.MouseWheel, true);
+                    if (auto core = FpgaCore::get())
+                        core->mouseReport((int)pos.x, (int)pos.y, buttonMask, (int)io.MouseWheel, true);
                 }
             }
 

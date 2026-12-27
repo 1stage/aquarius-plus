@@ -6,6 +6,9 @@
 #include "aqmsrom.h"
 #include "UartProtocol.h"
 #include "FPGA.h"
+#ifdef AQPLUS_AQMS_PLUGIN
+#include "CorePlugin.h"
+#endif
 
 #define HCYCLES_PER_LINE   (455)
 #define HCYCLES_PER_SAMPLE (162)
@@ -26,7 +29,12 @@ public:
     uint8_t regionBits    = 3;
     uint8_t keybMatrix[8] = {0};
 
+#ifdef AQPLUS_AQMS_PLUGIN
+    const AqplusCoreHost &host;
+    explicit AqmsEmuState(const AqplusCoreHost &host) : host(host) {
+#else
     AqmsEmuState() {
+#endif
         coreType         = 1;
         coreFlags        = 0;
         coreVersionMajor = 1;
@@ -40,13 +48,15 @@ public:
         z80Core.ioWrite  = [this](uint16_t addr, uint8_t data) { ioWrite(addr, data); };
 
         memset(keybMatrix, 0xFF, sizeof(keybMatrix));
+#ifndef AQPLUS_AQMS_PLUGIN
         loadConfig();
+#endif
         reset(true);
     }
 
-    virtual ~AqmsEmuState() {
-        saveConfig();
-    }
+#ifndef AQPLUS_AQMS_PLUGIN
+    ~AqmsEmuState() override { saveConfig(); }
+#endif
 
     void reset(bool cold = false) override {
         z80Core.reset();
@@ -56,6 +66,7 @@ public:
         regionBits  = 3;
     }
 
+#ifndef AQPLUS_AQMS_PLUGIN
     void loadConfig() {
         auto root = Config::instance()->loadConfigFile("aqms.json");
         // showMemEdit      = getBoolValue(root, "showMemEdit", false);
@@ -74,6 +85,27 @@ public:
 
         z80Core.saveConfig(root);
         Config::instance()->saveConfigFile("aqms.json", root);
+    }
+
+#endif
+
+    uint8_t uartRead(bool control) {
+#ifdef AQPLUS_AQMS_PLUGIN
+        return host.uart_read(control);
+#else
+        return control ? UartProtocol::instance()->readCtrl() : UartProtocol::instance()->readData();
+#endif
+    }
+
+    void uartWrite(bool control, uint8_t value) {
+#ifdef AQPLUS_AQMS_PLUGIN
+        host.uart_write(control, value);
+#else
+        if (control)
+            UartProtocol::instance()->writeCtrl(value);
+        else
+            UartProtocol::instance()->writeData(value);
+#endif
     }
 
     void getVideoSize(int &w, int &h) override {
@@ -181,10 +213,10 @@ public:
         // SMS only decodes A7/A6/A0, so mask other bits
         addr &= 0xFF;
         if (startupMode && addr == 0x10) {
-            return UartProtocol::instance()->readCtrl();
+            return uartRead(true);
 
         } else if (startupMode && addr == 0x11) {
-            return UartProtocol::instance()->readData();
+            return uartRead(false);
 
         } else {
             switch (addr & 0xC1) {
@@ -206,11 +238,11 @@ public:
         // Apparently SMS only decodes A7/A6/A0, so mask other bits
         addr &= 0xFF;
         if (startupMode && addr == 0x10) {
-            UartProtocol::instance()->writeCtrl(data);
+            uartWrite(true, data);
             return;
 
         } else if (startupMode && addr == 0x11) {
-            UartProtocol::instance()->writeData(data);
+            uartWrite(false, data);
             return;
 
         } else {
@@ -284,6 +316,10 @@ public:
         }
     }
 
+#ifdef AQPLUS_AQMS_PLUGIN
+    void dbgMenu() override {}
+    void dbgWindows() override {}
+#else
     void dbgMenu() override {
         if (!enableDebugger)
             return;
@@ -304,8 +340,28 @@ public:
         // if (showIoRegsWindow)
         //     dbgWndIoRegs(&showIoRegsWindow);
     }
+#endif
 };
 
+#ifndef AQPLUS_AQMS_PLUGIN
 std::shared_ptr<EmuState> newAqmsEmuState() {
     return std::make_shared<AqmsEmuState>();
 }
+
+#else
+extern "C" __declspec(dllexport) const AqplusCorePlugin *aqplus_get_core_plugin(uint32_t hostAbi) {
+    static const AqplusCorePlugin api = {
+        AQPLUS_CORE_PLUGIN_ABI,
+        [](const AqplusCoreHost *host) -> void * { return new AqmsEmuState(*host); },
+        [](void *core) { delete static_cast<AqmsEmuState *>(core); },
+        [](void *core, int cold) { static_cast<AqmsEmuState *>(core)->reset(cold != 0); },
+        [](void *core, int16_t *audio, unsigned frames) { static_cast<AqmsEmuState *>(core)->emulateFrame(audio, frames); },
+        [](void *core, int *width, int *height) { static_cast<AqmsEmuState *>(core)->getVideoSize(*width, *height); },
+        [](void *core, void *pixels, int pitch) { static_cast<AqmsEmuState *>(core)->getPixels(pixels, pitch); },
+        [](void *core, int selected) { static_cast<AqmsEmuState *>(core)->spiSel(selected != 0); },
+        [](void *core, const void *data, size_t size) { static_cast<AqmsEmuState *>(core)->spiTx(data, size); },
+        [](void *core, void *data, size_t size) { static_cast<AqmsEmuState *>(core)->spiRx(data, size); },
+    };
+    return hostAbi == AQPLUS_CORE_PLUGIN_ABI ? &api : nullptr;
+}
+#endif

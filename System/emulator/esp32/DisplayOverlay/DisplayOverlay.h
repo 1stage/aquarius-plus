@@ -7,6 +7,11 @@ public:
     virtual void init()         = 0;
     virtual void reinit()       = 0;
     virtual bool shouldReinit() = 0;
+    virtual void reportCoreLoadError(std::string message) = 0;
+
+    void reportCoreLoadError(const char *path, const char *reason, const char *outcome) {
+        reportCoreLoadError(std::string(reason) + "\n" + path + "\n" + outcome);
+    }
 
     virtual void clearScreen() = 0;
     virtual void drawBorder(

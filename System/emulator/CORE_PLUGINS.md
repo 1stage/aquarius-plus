@@ -1,6 +1,6 @@
 # Windows x64 core plugin prototype
 
-This prototype lets the emulator load a software model from a Windows x64 DLL when a core filename has no built-in model. AQMS is the reference model. The example packager assembles one core folder with a manifest. A normal launch verifies the package against a public approval key configured at build time, then starts the DLL in a separate AppContainer worker process. Developer package mode uses the same worker for unsigned local packages. Production key ownership and physical hardware verification are pending.
+This prototype lets the emulator load a software model from a Windows x64 DLL when a core filename has no built-in model. AQMS is the reference model. The example packager assembles one core folder with a manifest. A normal launch verifies the package against a public approval key configured at build time, then starts the DLL in a separate AppContainer worker process. Developer package mode uses the same worker for unsigned local packages. The 1stage maintainer handles production approvals.
 
 The [Zwackery-inspired diagnostic](examples/zwackery-diagnostic) provides a second reference DLL alongside AQMS. It builds separately against the public plugin header and renders an original 512 × 480 pattern inside a 640 × 480 canvas so the overlay fits.
 
@@ -67,7 +67,7 @@ The command copies your release inputs, puts the DLL and manifest under *emulato
 
 Use *-StartInPackageDirectory* if the Windows model opens files relative to its core folder. This writes `"sdWorkingDirectory": "package"` inside the `windows-x64` manifest entry. The emulator starts and resets that worker's UART filesystem context in the folder containing the selected `.core` file. A user can rename the folder without changing the launcher, manifest, or signature. If that folder was selected as the startup core, select it again to save the new path. Packages without the option start at the SD root. Absolute paths still refer to the mounted SD card and use the existing worker filesystem restrictions.
 
-For local testing, point *AQPLUS_EMU_PACKAGE_ROOT* at the absolute path to *test-sd/cores* and mount *test-sd*. Launch from the overlay and from the AQX. Submit that same folder for approval once it works. After approval, distribute one archive containing the complete folder for users to extract under */cores*.
+For local testing, point *AQPLUS_EMU_PACKAGE_ROOT* at the absolute path to *test-sd/cores* and mount *test-sd*. Launch from the overlay and from the AQX. Zip the tested folder and link it in a [core approval request](https://github.com/1stage/aquarius-plus/issues/new?template=core-approval.yml). After approval, distribute one archive containing the complete signed folder for users to extract under */cores*.
 
 ### Build the Windows diagnostic DLL
 
@@ -98,14 +98,22 @@ The emulator sends worker requests through a shared channel and services UART ca
 
 ## Approving a package
 
-An approver reviews a package and signs it in PowerShell 7 using a PFX containing an RSA key of at least 3072 bits. The signing script records SHA-256 digests for the core, launcher, and each platform DLL, then writes a detached *emulator/plugin.sig* for the exact bytes of *emulator/plugin.json*.
+An approver reviews a package and signs it in PowerShell 7 with an RSA key of at least 3072 bits. The signing script records SHA-256 digests for the core, launcher, and each platform DLL, then writes a detached *emulator/plugin.sig* for the exact bytes of *emulator/plugin.json*.
+
+On the Windows signing machine, use the certificate thumbprint from the current user's Personal certificate store:
+
+~~~powershell
+& ./System/emulator/Approve-CorePackage.ps1 -PackageDirectory $coreFolder -SigningCertificateThumbprint $approvalThumbprint
+~~~
+
+To sign from an encrypted PFX backup, use the package signer with a password entered at the local prompt:
 
 ~~~powershell
 $password = Read-Host 'Approval PFX password' -AsSecureString
 & ./System/emulator/Approve-CorePackage.ps1 -PackageDirectory $coreFolder -SigningCertificatePath $approvalPfx -SigningCertificatePassword $password
 ~~~
 
-Configure the emulator with *-DAQPLUS_PLUGIN_APPROVAL_KEY=/path/to/public.der*, where the file contains the matching DER SubjectPublicKeyInfo. Only the public key is embedded in the executable. Keep the PFX out of the repository and package. Rebuild the emulator after changing the public key. A build without a configured key cannot auto-load approved packages.
+Configure the emulator with *-DAQPLUS_PLUGIN_APPROVAL_KEY=/path/to/public.der*, where the file contains the matching DER SubjectPublicKeyInfo. The emulator embeds the public key. Store the encrypted PFX backup separately from the repository and the release package. Rebuild the emulator after changing the public key. A build without a configured key cannot auto-load approved packages.
 
 Once a Windows release embeds the approval key, the same build can load newly approved packages through ABI 1. A core author builds and packages each release, and the approver signs that release's contents. The user installs the complete folder and launches it normally. Updates to the package need a fresh signature. Updates to the emulator are needed when the approval key or supported ABI changes.
 

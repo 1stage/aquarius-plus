@@ -1,13 +1,18 @@
 # Requires PowerShell 7. The approval certificate and its private key stay outside the package.
+[CmdletBinding(DefaultParameterSetName = 'Pfx')]
 param(
     [Parameter(Mandatory)]
     [string] $PackageDirectory,
 
-    [Parameter(Mandatory)]
+    [Parameter(Mandatory, ParameterSetName = 'Pfx')]
     [string] $SigningCertificatePath,
 
-    [Parameter(Mandatory)]
-    [securestring] $SigningCertificatePassword
+    [Parameter(Mandatory, ParameterSetName = 'Pfx')]
+    [securestring] $SigningCertificatePassword,
+
+    [Parameter(Mandatory, ParameterSetName = 'WindowsStore')]
+    [ValidatePattern('^[a-fA-F0-9]{40}$')]
+    [string] $SigningCertificateThumbprint
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,10 +58,14 @@ foreach ($plugin in $manifest.plugins.Values) {
     $plugin.sha256 = Get-PackageHash $package ('emulator/' + $plugin.path)
 }
 
-$certificateFile = (Resolve-Path -LiteralPath $SigningCertificatePath).Path
-$certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
-    $certificateFile, $SigningCertificatePassword,
-    [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
+if ($PSCmdlet.ParameterSetName -eq 'WindowsStore') {
+    $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SigningCertificateThumbprint"
+} else {
+    $certificateFile = (Resolve-Path -LiteralPath $SigningCertificatePath).Path
+    $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
+        $certificateFile, $SigningCertificatePassword,
+        [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
+}
 try {
     $key = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($certificate)
     if (!$key) {

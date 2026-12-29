@@ -13,7 +13,7 @@ enum { vcsColor = 0x08, vcsLeftExpert = 0x40, vcsRightExpert = 0x80 };
 
 typedef enum {
     vcsUnsupported, vcsFlat2K, vcsFlat4K, vcsF8, vcsF6, vcsF4,
-    vcsF8SC, vcsF6SC, vcsF4SC, vcsFA, vcsEF, vcsEFSC, vcsE0, vcsFE, vcsDPC
+    vcsF8SC, vcsF6SC, vcsF4SC, vcsFA, vcsEF, vcsEFSC, vcsE0, vcsFE, vcsDPC, vcsFlat1K
 } VcsMapper;
 
 typedef struct {

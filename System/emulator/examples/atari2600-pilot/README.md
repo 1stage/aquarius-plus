@@ -45,16 +45,23 @@ The packager generates **TIA Audio Check.a26**, **Joystick Ports Check.a26**, **
 
 | ROM size | Behavior | Files |
 | --- | --- | --- |
-| 2 KiB | Mirrored into the 4 KiB cartridge window | `.a26`, `.bin` |
+| 1 KiB | Repeated four times across the 4 KiB cartridge window | `.a26`, `.bin` |
+| 2 KiB | Repeated twice across the 4 KiB cartridge window | `.a26`, `.bin` |
 | 4 KiB | Flat ROM | `.a26`, `.bin` |
-| 8 KiB | Atari F8 and F8SC, Parker Brothers E0, Activision FE | `.f8`, `.f8sc`, `.e0`, `.fe` |
+| 8 KiB | Atari F8 and F8SC, Parker Brothers E0, Activision FE | `.a26`, `.bin`, `.f8`, `.f8sc`, `.e0`, `.fe` |
 | 10 KiB plus up to 256 trailing bytes | Activision DPC | `.a26`, `.bin`, `.dpc` |
 | 12 KiB | CBS RAM Plus FA | `.a26`, `.bin`, `.fa` |
 | 16 KiB | Atari F6 and F6SC | `.f6`, `.f6sc` |
 | 32 KiB | Atari F4 and F4SC | `.f4`, `.f4sc` |
 | 64 KiB | EF and EFSC | `.ef`, `.efsc` |
 
-The picker uses the size of a raw `.a26` or `.bin` file to select a standard mapper. It recognizes the common repeated RAM-port pattern for Superchip and the `EFEF` or `EFSC` tag at the end of a 64 KiB image. Mapper-specific extensions override detection and require a supported size for that mapper. For example, use `.e0` for a local Frogger II image and `.fe` for Robot Tank. F8, EF, and DPC start in bank 1, FA starts in bank 2, and F6 and F4 start in bank 0. [Stella mapper documentation](https://stella-emu.github.io/docs/index.html)
+The picker uses the size and contents of a raw `.a26` or `.bin` file to select a mapper. For 8 KiB images, it checks for E0 hotspot accesses across multiple windows before looking for Superchip RAM ports and the common mirrored-call pattern used by FE. The FE check gives precedence to strong F8 hotspot evidence. The picker uses the `EFEF` or `EFSC` tag for 64 KiB images. Mapper-specific extensions select a mapper explicitly and require a matching size. Use `.e0` or `.fe` to select the mapper for an image with an unusual banking pattern. F8, EF, and DPC start in bank 1, FA starts in bank 2, and F6 and F4 start in bank 0. [Stella mapper documentation](https://stella-emu.github.io/docs/index.html)
+
+### E0, FE, and 1 KiB retests
+
+The headless Windows x64 retest opened all 38 previously rejected files through the Cartridge Selector at their original names and sizes. It selected E0 automatically for 22 files and FE for 10, and loaded six 1 KiB images directly. Sampled video frames and PCM audio blocks matched the `e91d646` baseline through scripted controls and warm and cold resets. The baseline used explicit mapper suffixes for E0 and FE and a 2 KiB mirror of each 1 KiB image.
+
+The compiled mapper check covered 433 local 8 KiB files. It selected E0 for 24 and FE for 10. The other 399 selected the same mapper as the baseline. Playback also matched for the two additional E0 images and all 12 F8SC images. Run `vcs-hardware-probe.exe` to verify E0 detection across its switching windows, FE mirrored calls and F8 precedence, and the reset vector and four mirrors of a native 1 KiB image.
 
 ### Classic Activision DPC
 
@@ -92,6 +99,6 @@ The Windows plug-in detects PAL-50 from sustained PAL-length vertical sync inter
 
 The CPU model samples the current bus access after advancing its three color clocks. This corrected the early playfield writes that broke the continuous walls in 2600-Snakes. The foreground mask at a matching frame was checked against Stella 8.0 pre-release build 8005 through Libretro, with palette differences excluded. [Stella source and documentation](https://github.com/stella-emu/stella)
 
-The Windows plug-in recognizes the tested NTSC *Princess Rescue* (32 KiB), *Asteroids* (8 KiB), *Dark Chambers* (16 KiB), and *Frogger II* (8 KiB E0) cartridges by their contents and enables phosphor blending automatically. It retains 60 percent of each preceding displayed color channel so graphics drawn on alternating frames stay visible. Use the `.e0` extension for the *Frogger II* mapper.
+The Windows plug-in recognizes the tested NTSC *Princess Rescue* (32 KiB), *Asteroids* (8 KiB), *Dark Chambers* (16 KiB), and *Frogger II* (8 KiB E0) cartridges by their contents and enables phosphor blending automatically. It retains 60 percent of each preceding displayed color channel so graphics drawn on alternating frames stay visible.
 
 The signed AppContainer regression covers the built-in joystick cartridge, an external mirrored 2 KiB test, F8/F6/F4, 2600-Snakes, Castle and Drawbridge, reset, and rejection of an unsupported size or wrong mapper extension. For independent ROMs, use the MIT-licensed [2600-Snakes release binary](https://github.com/RobinSergeant/2600-Snakes/blob/master/snakes.bin) and James O'Reilly's Apache-2.0 [Castle and Drawbridge demo](https://github.com/jamesor/atari-2600-examples/blob/master/test-04.asm). The author's Snakes binary is 4 KiB. The castle binary has two duplicate vector bytes beyond the standard 4 KiB window, so the test copy uses its first 4096 bytes.

@@ -166,6 +166,7 @@ static void test_e0(void) {
     for (unsigned bank = 0; bank < 7; ++bank)
         rom[bank * 1024 + 0x100] = (uint8_t)(0x30 + bank);
     Vcs vcs;
+    require(vcsDetectMapper(rom, sizeof(rom)) == vcsE0, "An 8 KiB image using all three E0 windows is detected.");
     require(vcsValidResetVector(rom, vcsE0), "E0 validates reset in the fixed last window.");
     vcsResetCart(&vcs, rom, vcsE0);
     vcsFrame(&vcs, 0);
@@ -195,6 +196,45 @@ static void test_fe(void) {
     require(vcs.ram[0] == 0xbd && vcs.ram[1] == 0xda && vcs.bank == 0,
             "FE switches the bank using the bus data after the stack access.");
     puts("PASS: FE uses the following CPU bus cycle to select the bank");
+}
+
+static void test_fe_detection(void) {
+    enum { entry = 0xa0 };
+    uint8_t rom[2 * vcsCartSize] = {0};
+    const uint8_t program[] = {
+        0xa2, 0xff, 0x9a,  // Start with the stack at $01FF.
+        0x20, 0x60, 0xf0,  // Call in bank 0.
+        0x20, 0x10, 0xd0,  // Call through the bank 1 mirror.
+        0x20, 0x20, 0xd0,
+    };
+    memcpy(rom + entry, program, sizeof(program));
+    finish_program(rom, rom + entry + sizeof(program), vcsCartSize);
+    // The reset stack reads reach $01FE. D5 of the following vector byte
+    // keeps this fixture in bank 0 before the program makes its first call.
+    rom[vcsCartSize - 4] = entry;
+    rom[0x60] = 0x60;  // RTS.
+    uint8_t *bank1 = rom + vcsCartSize;
+    const uint8_t first[] = {0x20, 0x30, 0xd0, 0x85, 0x80, 0x60};
+    const uint8_t second[] = {0x20, 0x40, 0xd0, 0x85, 0x81, 0x60};
+    const uint8_t firstValue[] = {0xa9, 0x5a, 0x60};
+    const uint8_t secondValue[] = {0xa9, 0xa5, 0x60};
+    memcpy(bank1 + 0x10, first, sizeof(first));
+    memcpy(bank1 + 0x20, second, sizeof(second));
+    memcpy(bank1 + 0x30, firstValue, sizeof(firstValue));
+    memcpy(bank1 + 0x40, secondValue, sizeof(secondValue));
+
+    const VcsMapper mapper = vcsDetectMapper(rom, sizeof(rom));
+    require(mapper == vcsFE, "FE is detected from mirrored calls in both banks.");
+    Vcs vcs;
+    vcsResetCart(&vcs, rom, mapper);
+    vcsRunCycles(&vcs, 0, 200);
+    require(vcs.ram[0] == 0x5a && vcs.ram[1] == 0xa5 && vcs.bank == 0,
+            "Detected FE executes the mirrored bank calls and returns to bank 0.");
+
+    const uint8_t f8Hotspots[] = {0xad, 0xf8, 0xff, 0x8d, 0xf9, 0x1f};
+    memcpy(rom + 0x100, f8Hotspots, sizeof(f8Hotspots));
+    require(vcsDetectMapper(rom, sizeof(rom)) == vcsF8, "A pair of F8 hotspots takes precedence over FE call patterns.");
+    puts("PASS: FE automatic detection, mirrored calls, and F8 fallback");
 }
 
 static void test_dpc_fetchers(void) {
@@ -383,6 +423,31 @@ static void test_switches_and_mirror(void) {
     vcsFrame(&vcs, vcsConsoleReset);
     require(vcs.ram[0] == 0xbe, "Right difficulty A and active-low Reset reach SWCHB.");
     puts("PASS: console switches and both 2 KiB mirrors");
+}
+
+static void test_1k_mirror(void) {
+    enum { smallRomSize = 1024 };
+    uint8_t rom[smallRomSize] = {0};
+    uint8_t *program = rom;
+    for (unsigned mirror = 0; mirror < 4; ++mirror)
+        read_into(&program, 0xf220 + mirror * smallRomSize, (uint8_t)(0x80 + mirror));
+    finish_program(rom, program, sizeof(rom));
+    rom[sizeof(rom) - 3] = 0xfc; // Reset into the highest mirror of the program.
+    rom[0x220] = 0x5a;
+
+    const VcsMapper mapper = vcsDetectMapper(rom, sizeof(rom));
+    require(mapper == vcsFlat1K && vcsMapperSize(mapper) == sizeof(rom),
+            "A raw 1 KiB image is detected at its original size.");
+    require(vcsValidResetVector(rom, mapper), "The 1 KiB vector is read from the end of the image.");
+    Vcs vcs;
+    vcsResetCart(&vcs, rom, mapper);
+    vcsRunCycles(&vcs, 0, 100);
+    for (unsigned mirror = 0; mirror < 4; ++mirror)
+        require(vcs.ram[mirror] == 0x5a, "All four cartridge windows mirror the same 1 KiB image.");
+
+    rom[sizeof(rom) - 3] = 0x00;
+    require(!vcsValidResetVector(rom, mapper), "The 1 KiB mapper rejects a vector outside the cartridge.");
+    puts("PASS: native 1 KiB ROM size, reset vector, and four mirrors");
 }
 
 static void raster_test(bool motion) {
@@ -624,10 +689,12 @@ int main(void) {
     puts("PASS: Superchip and CBS cartridge RAM ports persist across bank switches");
     test_e0();
     test_fe();
+    test_fe_detection();
     test_dpc_fetchers();
     test_dpc_random();
     test_dpc_music();
     test_switches_and_mirror();
+    test_1k_mirror();
     test_power_on_timer();
     raster_test(false);
     raster_test(true);

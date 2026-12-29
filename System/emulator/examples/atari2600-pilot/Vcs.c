@@ -12,6 +12,7 @@ enum {
     tiaHmove = 0x2A, tiaHmclr = 0x2B, tiaCxclr = 0x2C, tiaInpt4 = 0x0C,
     objP0 = 1, objP1 = 2, objM0 = 4, objM1 = 8, objBall = 16, objField = 32,
     clocksPerLine = 228, firstPixel = 68, cyclesPerNtscFrame = (228 / 3) * 262,
+    e0FirstHotspot = 0x1fe0, f8FirstHotspot = 0x1ff8,
     dpcProgramSize = 8192, dpcDisplaySize = 2048, dpcPayloadSize = dpcProgramSize + dpcDisplaySize,
     dpcMaxTrailerSize = 256, dpcOscillatorHz = 20000,
 };
@@ -22,6 +23,7 @@ static bool dpc_image_size(size_t size) {
 
 VcsMapper vcsMapperForSize(size_t size) {
     switch (size) {
+        case 1024: return vcsFlat1K;
         case 2048: return vcsFlat2K;
         case 4096: return vcsFlat4K;
         case 8192: return vcsF8;
@@ -43,10 +45,10 @@ static const CartMapper mappers[] = {
     [vcsUnsupported] = {0},
     [vcsFlat2K] = {1, 0, 0, 0},
     [vcsFlat4K] = {1, 0, 0, 0},
-    [vcsF8]     = {2, 1, 0x1ff8, 0},
+    [vcsF8]     = {2, 1, f8FirstHotspot, 0},
     [vcsF6]     = {4, 0, 0x1ff6, 0},
     [vcsF4]     = {8, 0, 0x1ff4, 0},
-    [vcsF8SC]   = {2, 1, 0x1ff8, 128},
+    [vcsF8SC]   = {2, 1, f8FirstHotspot, 128},
     [vcsF6SC]   = {4, 0, 0x1ff6, 128},
     [vcsF4SC]   = {8, 0, 0x1ff4, 128},
     [vcsFA]     = {3, 2, 0x1ff8, 256},
@@ -55,18 +57,96 @@ static const CartMapper mappers[] = {
     [vcsE0]     = {2, 1, 0, 0},
     [vcsFE]     = {2, 0, 0, 0},
     [vcsDPC]    = {2, 1, 0x1ff8, 0},
+    [vcsFlat1K] = {1, 0, 0, 0},
 };
+
+static unsigned rom_window_size(VcsMapper mapper) {
+    if (mapper == vcsFlat1K)
+        return 1024;
+    return mapper == vcsFlat2K ? 2048 : vcsCartSize;
+}
 
 size_t vcsMapperSize(VcsMapper mapper) {
     if (mapper == vcsDPC)
         return dpcPayloadSize;
-    return mapper == vcsFlat2K ? 2048 : mappers[mapper].banks * vcsCartSize;
+    return mappers[mapper].banks * rom_window_size(mapper);
 }
 
 bool vcsMapperAcceptsSize(VcsMapper mapper, size_t size) {
     if (mapper == vcsDPC)
         return dpc_image_size(size);
     return mapper != vcsUnsupported && size == vcsMapperSize(mapper);
+}
+
+static unsigned rom_word(const uint8_t *bytes) {
+    return bytes[0] | ((unsigned)bytes[1] << 8);
+}
+
+static bool absolute_hotspot_access(uint8_t opcode) {
+    return opcode == 0x8d || opcode == 0xad || opcode == 0x0c; // STA, LDA, NOP absolute
+}
+
+static bool uses_e0_hotspots(const uint8_t *rom) {
+    uint32_t hotspots = 0;
+    unsigned distinct = 0;
+    unsigned windows = 0;
+    for (size_t offset = 0; offset + 2 < 2 * vcsCartSize; ++offset) {
+        if (!absolute_hotspot_access(rom[offset]))
+            continue;
+        const unsigned address = rom_word(rom + offset + 1) & 0x1fff;
+        if (address < e0FirstHotspot || address >= f8FirstHotspot)
+            continue;
+        const unsigned hotspot = address - e0FirstHotspot;
+        const uint32_t bit = UINT32_C(1) << hotspot;
+        if (!(hotspots & bit))
+            ++distinct;
+        hotspots |= bit;
+        windows |= 1u << (hotspot / 8);
+    }
+    // E7 shares the low addresses. Require the third E0 window and evidence
+    // in an earlier window before treating operand bytes as banking code.
+    return distinct >= 3 && (windows & 4) && (windows & 3);
+}
+
+static bool uses_fe_calls(const uint8_t *rom) {
+    // A common FE layout starts in the Fxxx mirror of bank 0 and uses
+    // JSR into the Dxxx mirror to select bank 1 through the stack bus.
+    if ((rom[vcsCartSize - 3] & 0xf0) != 0xf0)
+        return false;
+
+    bool startupBankUsesFMirror = false;
+    unsigned f8Hotspots = 0;
+    unsigned f8BankOneStores = 0;
+    for (unsigned bank = 0; bank < 2; ++bank) {
+        const uint8_t *code = rom + bank * vcsCartSize;
+        unsigned firstDTarget = 0;
+        bool hasAnotherDTarget = false;
+        for (size_t offset = 0; offset + 2 < vcsCartSize; ++offset) {
+            const uint8_t opcode = code[offset];
+            if (opcode == 0x20) { // JSR absolute
+                const unsigned target = rom_word(code + offset + 1);
+                if ((target & 0xf000) == 0xd000) {
+                    if (!firstDTarget)
+                        firstDTarget = target;
+                    hasAnotherDTarget |= target != firstDTarget;
+                }
+                if (bank == 0 && (target & 0xf000) == 0xf000)
+                    startupBankUsesFMirror = true;
+            } else if (absolute_hotspot_access(opcode)) {
+                const unsigned address = rom_word(code + offset + 1) & 0x1fff;
+                if (address >= f8FirstHotspot && address < f8FirstHotspot + 2) {
+                    f8Hotspots |= 1u << (address - f8FirstHotspot);
+                    if (opcode == 0x8d && address == f8FirstHotspot + 1)
+                        ++f8BankOneStores;
+                }
+            }
+        }
+        if (!hasAnotherDTarget)
+            return false;
+    }
+    // Both F8 hotspots, or repeated bank-1 stores, are stronger evidence
+    // for F8 than mirrored subroutine addresses are for FE.
+    return startupBankUsesFMirror && f8Hotspots != 3 && f8BankOneStores < 2;
 }
 
 VcsMapper vcsDetectMapper(const uint8_t *rom, size_t size) {
@@ -81,11 +161,14 @@ VcsMapper vcsDetectMapper(const uint8_t *rom, size_t size) {
     const VcsMapper plain = vcsMapperForSize(size);
     if (plain != vcsF8 && plain != vcsF6 && plain != vcsF4)
         return plain;
+    // E0 code can have empty padding where the Superchip RAM ports would be.
+    if (plain == vcsF8 && uses_e0_hotspots(rom))
+        return vcsE0;
     // The Superchip's two RAM ports cover the first 256 bytes of each bank.
     // Common dumps repeat the first 128 bytes in the second port's space.
     for (size_t bank = 0; bank < size; bank += vcsCartSize) {
         if (memcmp(rom + bank, rom + bank + 128, 128))
-            return plain;
+            return plain == vcsF8 && uses_fe_calls(rom) ? vcsFE : plain;
     }
     switch (plain) {
         case vcsF8: return vcsF8SC;
@@ -97,9 +180,8 @@ VcsMapper vcsDetectMapper(const uint8_t *rom, size_t size) {
 bool vcsValidResetVector(const uint8_t *rom, VcsMapper mapper) {
     if (mapper == vcsUnsupported)
         return false;
-    const unsigned romWindow = mapper == vcsFlat2K ? 2048 : 4096;
-    const unsigned vector = mappers[mapper].startupBank * vcsCartSize + romWindow - 4;
-    const unsigned pc = rom[vector] | ((unsigned)rom[vector + 1] << 8);
+    const unsigned vector = mappers[mapper].startupBank * vcsCartSize + rom_window_size(mapper) - 4;
+    const unsigned pc = rom_word(rom + vector);
     return (pc & 0x1000) != 0 && (mapper != vcsDPC || (pc & 0xfff) >= 0x40);
 }
 
@@ -197,8 +279,8 @@ static void dpc_write(VcsDpc *dpc, unsigned offset, uint8_t data) {
 
 static void cart_hotspot(Vcs *vcs, unsigned address) {
     if (vcs->mapper == vcsE0) {
-        if (address >= 0x1fe0 && address < 0x1ff8)
-            vcs->cartSegments[(address - 0x1fe0) >> 3] = address & 7;
+        if (address >= e0FirstHotspot && address < f8FirstHotspot)
+            vcs->cartSegments[(address - e0FirstHotspot) >> 3] = address & 7;
         return;
     }
     const CartMapper *mapper = &mappers[vcs->mapper];
@@ -207,7 +289,7 @@ static void cart_hotspot(Vcs *vcs, unsigned address) {
 }
 
 static uint8_t cart_read(Vcs *vcs, unsigned address) {
-    const unsigned offset = address & (vcs->mapper == vcsFlat2K ? 0x7ff : 0xfff);
+    const unsigned offset = address & (rom_window_size(vcs->mapper) - 1);
     if (vcs->mapper == vcsDPC && offset < 0x40)
         return dpc_read(vcs, offset);
     if (vcs->mapper == vcsE0) {

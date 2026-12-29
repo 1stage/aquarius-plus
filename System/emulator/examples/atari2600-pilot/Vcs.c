@@ -7,48 +7,224 @@ enum {
     tiaVsync = 0x00, tiaVblank = 0x01, tiaWsync = 0x02, tiaRsync = 0x03,
     tiaNusiz0 = 0x04, tiaColup0 = 0x06, tiaColup1 = 0x07, tiaColupf = 0x08,
     tiaColubk = 0x09, tiaCtrlpf = 0x0A, tiaRefp0 = 0x0B, tiaPf0 = 0x0D, tiaPf1 = 0x0E, tiaPf2 = 0x0F,
-    tiaResp0 = 0x10, tiaGrp0 = 0x1B, tiaGrp1 = 0x1C, tiaEnam0 = 0x1D, tiaEnabl = 0x1F,
+    tiaResp0 = 0x10, tiaAudc0 = 0x15, tiaGrp0 = 0x1B, tiaGrp1 = 0x1C, tiaEnam0 = 0x1D, tiaEnabl = 0x1F,
     tiaHmp0 = 0x20, tiaVdelp0 = 0x25, tiaVdelbl = 0x27, tiaResmp0 = 0x28,
     tiaHmove = 0x2A, tiaHmclr = 0x2B, tiaCxclr = 0x2C, tiaInpt4 = 0x0C,
     objP0 = 1, objP1 = 2, objM0 = 4, objM1 = 8, objBall = 16, objField = 32,
-    clocksPerLine = 228, firstPixel = 68, firstVisibleLine = 40, cyclesPerNtscFrame = (228 / 3) * 262,
+    clocksPerLine = 228, firstPixel = 68, cyclesPerNtscFrame = (228 / 3) * 262,
+    dpcProgramSize = 8192, dpcDisplaySize = 2048, dpcPayloadSize = dpcProgramSize + dpcDisplaySize,
+    dpcMaxTrailerSize = 256, dpcOscillatorHz = 20000,
 };
+
+static bool dpc_image_size(size_t size) {
+    return size >= dpcPayloadSize && size <= dpcPayloadSize + dpcMaxTrailerSize;
+}
 
 VcsMapper vcsMapperForSize(size_t size) {
     switch (size) {
         case 2048: return vcsFlat2K;
         case 4096: return vcsFlat4K;
         case 8192: return vcsF8;
+        case 12288: return vcsFA;
         case 16384: return vcsF6;
         case 32768: return vcsF4;
-        default: return vcsUnsupported;
+        default: return dpc_image_size(size) ? vcsDPC : vcsUnsupported;
     }
 }
 
-static unsigned startup_bank(VcsMapper mapper) {
-    return mapper == vcsF8 ? 1 : 0;
+typedef struct {
+    uint8_t banks;
+    uint8_t startupBank;
+    uint16_t hotspot;
+    uint16_t ramSize;
+} CartMapper;
+
+static const CartMapper mappers[] = {
+    [vcsUnsupported] = {0},
+    [vcsFlat2K] = {1, 0, 0, 0},
+    [vcsFlat4K] = {1, 0, 0, 0},
+    [vcsF8]     = {2, 1, 0x1ff8, 0},
+    [vcsF6]     = {4, 0, 0x1ff6, 0},
+    [vcsF4]     = {8, 0, 0x1ff4, 0},
+    [vcsF8SC]   = {2, 1, 0x1ff8, 128},
+    [vcsF6SC]   = {4, 0, 0x1ff6, 128},
+    [vcsF4SC]   = {8, 0, 0x1ff4, 128},
+    [vcsFA]     = {3, 2, 0x1ff8, 256},
+    [vcsEF]     = {16, 1, 0x1fe0, 0},
+    [vcsEFSC]   = {16, 1, 0x1fe0, 128},
+    [vcsE0]     = {2, 1, 0, 0},
+    [vcsFE]     = {2, 0, 0, 0},
+    [vcsDPC]    = {2, 1, 0x1ff8, 0},
+};
+
+size_t vcsMapperSize(VcsMapper mapper) {
+    if (mapper == vcsDPC)
+        return dpcPayloadSize;
+    return mapper == vcsFlat2K ? 2048 : mappers[mapper].banks * vcsCartSize;
+}
+
+bool vcsMapperAcceptsSize(VcsMapper mapper, size_t size) {
+    if (mapper == vcsDPC)
+        return dpc_image_size(size);
+    return mapper != vcsUnsupported && size == vcsMapperSize(mapper);
+}
+
+VcsMapper vcsDetectMapper(const uint8_t *rom, size_t size) {
+    if (size == 65536) {
+        const uint8_t *signature = rom + size - 8;
+        if (!memcmp(signature, "EFEF", 4) || !memcmp(signature, "EF\0\0", 4))
+            return vcsEF;
+        if (!memcmp(signature, "EFSC", 4))
+            return vcsEFSC;
+        return vcsUnsupported;
+    }
+    const VcsMapper plain = vcsMapperForSize(size);
+    if (plain != vcsF8 && plain != vcsF6 && plain != vcsF4)
+        return plain;
+    // The Superchip's two RAM ports cover the first 256 bytes of each bank.
+    // Common dumps repeat the first 128 bytes in the second port's space.
+    for (size_t bank = 0; bank < size; bank += vcsCartSize) {
+        if (memcmp(rom + bank, rom + bank + 128, 128))
+            return plain;
+    }
+    switch (plain) {
+        case vcsF8: return vcsF8SC;
+        case vcsF6: return vcsF6SC;
+        default: return vcsF4SC;
+    }
 }
 
 bool vcsValidResetVector(const uint8_t *rom, VcsMapper mapper) {
     if (mapper == vcsUnsupported)
         return false;
     const unsigned romWindow = mapper == vcsFlat2K ? 2048 : 4096;
-    return (rom[startup_bank(mapper) * vcsCartSize + romWindow - 3] & 0x10) != 0;
+    const unsigned vector = mappers[mapper].startupBank * vcsCartSize + romWindow - 4;
+    const unsigned pc = rom[vector] | ((unsigned)rom[vector + 1] << 8);
+    return (pc & 0x1000) != 0 && (mapper != vcsDPC || (pc & 0xfff) >= 0x40);
+}
+
+static void dpc_select(VcsDpc *dpc) {
+    const unsigned bits = dpc->random;
+    const unsigned parity = (bits >> 7) ^ (bits >> 5) ^ (bits >> 4) ^ (bits >> 3);
+    dpc->random = (uint8_t)((bits << 1) | (1u ^ (parity & 1u)));
+}
+
+static void dpc_tick(Vcs *vcs) {
+    // The cartridge oscillator continues while the 6507 is stopped by WSYNC.
+    // Count in TIA color clocks so the oscillator keeps its rate in PAL too.
+    const unsigned colorClockHz = vcs->pal ? 3546894 : 3579575;
+    VcsDpc *dpc = &vcs->dpc;
+    dpc->oscillatorPhase += dpcOscillatorHz * 3;
+    if (dpc->oscillatorPhase < colorClockHz)
+        return;
+    dpc->oscillatorPhase -= colorClockHz;
+
+    for (unsigned i = 5; i < 8; ++i) {
+        VcsDpcFetcher *fetcher = &dpc->fetchers[i];
+        if (!fetcher->music)
+            continue;
+        const unsigned current = fetcher->counter & 0xff;
+        const unsigned next = current ? current - 1 : fetcher->top;
+        fetcher->counter = (uint16_t)((fetcher->counter & 0x700) | next);
+        if (next <= fetcher->top || next <= fetcher->bottom)
+            fetcher->flag = next > fetcher->bottom;
+    }
+}
+
+static uint8_t dpc_read(Vcs *vcs, unsigned offset) {
+    VcsDpc *dpc = &vcs->dpc;
+    const unsigned index = offset & 7;
+    VcsDpcFetcher *fetcher = &dpc->fetchers[index];
+    const unsigned low = fetcher->counter & 0xff;
+    if (low == fetcher->top)
+        fetcher->flag = true;
+    else if (low == fetcher->bottom)
+        fetcher->flag = false;
+
+    uint8_t data = 0;
+    switch (offset >> 3) {
+        case 0:
+            if (index < 4) {
+                data = dpc->random;
+            } else {
+                // The CPU can use this amplitude to drive the TIA volume.
+                for (unsigned i = 5; i < 8; ++i)
+                    if (dpc->fetchers[i].music && dpc->fetchers[i].flag)
+                        data += (uint8_t)(i - 1);
+            }
+            break;
+        case 1:
+        case 2:
+            if ((offset >> 3) == 1 || fetcher->flag)
+                data = vcs->cart[dpcPayloadSize - 1 - fetcher->counter];
+            break;
+        case 7:
+            data = fetcher->flag ? 0xff : 0;
+            break;
+        default:
+            break;
+    }
+    if (!fetcher->music)
+        fetcher->counter = (uint16_t)((fetcher->counter - 1u) & 0x7ff);
+    return data;
+}
+
+static void dpc_write(VcsDpc *dpc, unsigned offset, uint8_t data) {
+    const unsigned index = offset & 7;
+    VcsDpcFetcher *fetcher = &dpc->fetchers[index];
+    switch (offset & 0x38) {
+        case 0x00:
+            fetcher->top = data;
+            fetcher->flag = false;
+            break;
+        case 0x08:
+            fetcher->bottom = data;
+            break;
+        case 0x10:
+            fetcher->counter = (uint16_t)((fetcher->counter & 0x700) | (fetcher->music ? fetcher->top : data));
+            break;
+        case 0x18:
+            fetcher->counter = (uint16_t)((fetcher->counter & 0xff) | ((data & 7) << 8));
+            fetcher->music = index >= 5 && (data & 0x10) != 0;
+            break;
+        case 0x30:
+            dpc->random = 1;
+            break;
+        default:
+            break;
+    }
 }
 
 static void cart_hotspot(Vcs *vcs, unsigned address) {
-    switch (vcs->mapper) {
-        case vcsF8:
-            if (address >= 0x1ff8 && address <= 0x1ff9) vcs->bank = address - 0x1ff8;
-            break;
-        case vcsF6:
-            if (address >= 0x1ff6 && address <= 0x1ff9) vcs->bank = address - 0x1ff6;
-            break;
-        case vcsF4:
-            if (address >= 0x1ff4 && address <= 0x1ffb) vcs->bank = address - 0x1ff4;
-            break;
-        default: break;
+    if (vcs->mapper == vcsE0) {
+        if (address >= 0x1fe0 && address < 0x1ff8)
+            vcs->cartSegments[(address - 0x1fe0) >> 3] = address & 7;
+        return;
     }
+    const CartMapper *mapper = &mappers[vcs->mapper];
+    if (address >= mapper->hotspot && address - mapper->hotspot < mapper->banks)
+        vcs->bank = address - mapper->hotspot;
+}
+
+static uint8_t cart_read(Vcs *vcs, unsigned address) {
+    const unsigned offset = address & (vcs->mapper == vcsFlat2K ? 0x7ff : 0xfff);
+    if (vcs->mapper == vcsDPC && offset < 0x40)
+        return dpc_read(vcs, offset);
+    if (vcs->mapper == vcsE0) {
+        const unsigned segment = offset >> 10;
+        const unsigned bank = segment == 3 ? 7 : vcs->cartSegments[segment];
+        return vcs->cart[bank * 1024 + (offset & 0x3ff)];
+    }
+    const unsigned ramSize = mappers[vcs->mapper].ramSize;
+    if (offset < ramSize) {
+        // A read from the write port leaves the data bus undriven but writes
+        // the value already on the bus into the selected RAM byte.
+        vcs->cartRam[offset] = vcs->dataBus;
+        return vcs->dataBus;
+    }
+    if (offset < 2 * ramSize)
+        return vcs->cartRam[offset - ramSize];
+    return vcs->cart[vcs->bank * vcsCartSize + offset];
 }
 
 static bool playfield_pixel(const Vcs *vcs, unsigned x) {
@@ -66,11 +242,11 @@ static int wrap_position(int position) {
     return (position + vcsWidth) % vcsWidth;
 }
 
-static int copy_pixel(int position, int x, unsigned mode, int width) {
+static int copy_pixel(int position, int x, unsigned mode, int width, int firstCopy) {
     const int copies[] = {1, 2, 2, 3, 2, 1, 3, 1};
     const int spacing[] = {0, 16, 32, 16, 64, 0, 32, 0};
     const int distance = wrap_position(x - position);
-    for (int copy = 0; copy < copies[mode]; ++copy) {
+    for (int copy = firstCopy; copy < copies[mode]; ++copy) {
         const int pixel = distance - copy * spacing[mode];
         if (pixel >= 0 && pixel < width)
             return pixel;
@@ -81,7 +257,7 @@ static int copy_pixel(int position, int x, unsigned mode, int width) {
 static bool player_pixel(const Vcs *vcs, int x, unsigned player) {
     const unsigned mode = vcs->tia[tiaNusiz0 + player] & 7;
     const int scale = mode == 5 ? 2 : mode == 7 ? 4 : 1;
-    const int pixel = copy_pixel(vcs->position[player], x, mode, 8 * scale);
+    const int pixel = copy_pixel(vcs->position[player], x, mode, 8 * scale, vcs->skipPrimaryPlayerCopy[player]);
     if (pixel < 0)
         return false;
     const uint8_t graphic = (vcs->tia[tiaVdelp0 + player] & 1) ? vcs->delayedGraphics[player] : vcs->tia[tiaGrp0 + player];
@@ -93,7 +269,7 @@ static bool missile_pixel(const Vcs *vcs, int x, unsigned missile) {
     if (!(vcs->tia[tiaEnam0 + missile] & 2) || (vcs->tia[tiaResmp0 + missile] & 2))
         return false;
     const unsigned size = vcs->tia[tiaNusiz0 + missile];
-    return copy_pixel(vcs->position[2 + missile], x, size & 7, 1 << ((size >> 4) & 3)) >= 0;
+    return copy_pixel(vcs->position[2 + missile], x, size & 7, 1 << ((size >> 4) & 3), 0) >= 0;
 }
 
 static uint8_t picture_pixel(Vcs *vcs, int x) {
@@ -143,11 +319,14 @@ static void tick_tia_writes(Vcs *vcs) {
 static void tick_motion(Vcs *vcs) {
     if (!vcs->moving || (vcs->horizontalClock & 3) != 0)
         return;
-    for (unsigned i = 0; i < 5; ++i) {
-        if ((int)vcs->motionClock < vcs->motion[i])
-            vcs->position[i] = wrap_position(vcs->position[i] - 1);
-        else if ((int)vcs->motionClock < -vcs->motion[i])
-            vcs->position[i] = wrap_position(vcs->position[i] + 1);
+    // Extra object clocks move the counters while their normal clocks are blanked.
+    // The pulse sequence can carry from a late HMOVE into the next scanline.
+    const unsigned blankEnd = firstPixel + (vcs->hmoveBlank ? 8 : 0);
+    if (vcs->horizontalClock < blankEnd) {
+        for (unsigned i = 0; i < 5; ++i) {
+            if (vcs->motionClock < vcs->motion[i])
+                vcs->position[i] = wrap_position(vcs->position[i] - 1);
+        }
     }
     if (++vcs->motionClock == 15)
         vcs->moving = false;
@@ -156,7 +335,6 @@ static void tick_motion(Vcs *vcs) {
 static void color_clock(Vcs *vcs) {
     tick_tia_writes(vcs);
     tick_motion(vcs);
-    const unsigned y = vcs->scanlines - vcs->lastSyncLine - firstVisibleLine;
     const bool blank = (vcs->tia[tiaVblank] & 2) || (vcs->tia[tiaVsync] & 2);
     if (vcs->horizontalClock >= firstPixel) {
         const int x = (int)vcs->horizontalClock - firstPixel;
@@ -164,19 +342,34 @@ static void color_clock(Vcs *vcs) {
             vcs->playfieldReflect = (vcs->tia[tiaCtrlpf] & 1) != 0;
         if ((x & 3) == 0)
             vcs->playfieldOn = playfield_pixel(vcs, x);
-        if (!blank && !(vcs->hmoveBlank && x < 8)) {
+        if (!blank) {
             const uint8_t color = picture_pixel(vcs, x);
-            if (vcs->hasSync && y < vcsHeight)
-                vcs->pictures[vcs->pictureIndex ^ 1][y * vcsWidth + x] = color & 0xfe;
+            // The HMOVE bar hides these pixels, but their object overlaps
+            // still latch collisions. Kernels can use them to clip at the edge.
+            if (vcs->hasSync && !(vcs->hmoveBlank && x < 8)) {
+                // Start at the first unblanked scanline and retain any blank lines
+                // inside the picture. Shorter frames never expose an older tail.
+                if (vcs->captureHeight == 0)
+                    vcs->firstPictureLine = vcs->scanlines;
+                const unsigned y = vcs->scanlines - vcs->firstPictureLine;
+                const unsigned maxHeight = vcs->pal ? vcsMaxHeight : vcsNtscHeight;
+                if (y < maxHeight) {
+                    if (y >= vcs->captureHeight) {
+                        vcs->captureHeight = y + 1;
+                        ++vcs->visibleLines;
+                    }
+                    vcs->pictures[vcs->pictureIndex ^ 1][y * vcsWidth + x] = color & 0xfe;
+                }
+            }
         }
     }
     if (++vcs->horizontalClock == clocksPerLine) {
         vcs->horizontalClock = 0;
         vcs->waitForScanline = false;
         vcs->hmoveBlank = false;
+        vcs->skipPrimaryPlayerCopy[0] = false;
+        vcs->skipPrimaryPlayerCopy[1] = false;
         ++vcs->scanlines;
-        if (!blank && vcs->hasSync && y < vcsHeight)
-            ++vcs->visibleLines;
     }
 }
 
@@ -184,8 +377,10 @@ static void apply_tia_write(Vcs *vcs, unsigned address, uint8_t value) {
     const uint8_t old = vcs->tia[address];
     vcs->tia[address] = value;
     if (address == tiaVblank) {
-        if (!(value & 0x40))
-            vcs->fireLatched = false;
+        if (!(value & 0x40)) {
+            vcs->fireLatched[0] = false;
+            vcs->fireLatched[1] = false;
+        }
     } else if (address == tiaWsync) {
         // A write at the line boundary has already reached its release point.
         vcs->waitForScanline = vcs->horizontalClock != 0;
@@ -195,36 +390,61 @@ static void apply_tia_write(Vcs *vcs, unsigned address, uint8_t value) {
         if (vcs->hasSync) {
             vcs->linesBetweenSync = vcs->scanlines - vcs->lastSyncLine;
             vcs->renderedLines = vcs->visibleLines;
-            vcs->pictureIndex ^= 1;
+            if (!vcs->pal && vcs->videoProbeFrames < 32) {
+                ++vcs->videoProbeFrames;
+                // Look for a sustained PAL-length signal during startup.
+                const unsigned lines = vcs->linesBetweenSync;
+                vcs->palSignalFrames = lines >= 300 && lines <= 324 ? vcs->palSignalFrames + 1 : 0;
+                vcs->pal = vcs->palSignalFrames >= 6;
+            }
+            // A second sync during PAL vertical blank can complete an empty
+            // partial frame. Keep the most recent complete screen in that case.
+            if (!vcs->pal || vcs->captureHeight || vcs->linesBetweenSync >= 300) {
+                vcs->pictureTop = vcs->captureHeight ? vcs->firstPictureLine - vcs->lastSyncLine : 0;
+                vcs->pictureHeight = vcs->captureHeight;
+                vcs->pictureIndex ^= 1;
+            }
             ++vcs->frames;
         }
         vcs->lastSyncLine = vcs->scanlines;
         vcs->hasSync = true;
+        vcs->captureHeight = 0;
         vcs->visibleLines = 0;
         memset(vcs->pictures[vcs->pictureIndex ^ 1], 0, sizeof(vcs->pictures[0]));
     } else if (address >= tiaResp0 && address < tiaResp0 + 5) {
+        const unsigned object = address - tiaResp0;
         const int x = (int)vcs->horizontalClock - firstPixel;
-        const int offset = address < tiaResp0 + 2 ? 5 : 4;
+        const int offset = object < 2 ? 5 : 4;
         const int blankEnd = vcs->hmoveBlank ? 8 : 0;
+        if (object < 2) {
+            // In active display, RESP skips the primary decode. A copy
+            // already decoded in the preceding four clocks still draws,
+            // with its output delay restarted by the strobe.
+            const unsigned mode = vcs->tia[tiaNusiz0 + object] & 7;
+            const bool copyPending = copy_pixel(vcs->position[object], x + 4, mode, 4,
+                                                vcs->skipPrimaryPlayerCopy[object]) >= 0;
+            vcs->skipPrimaryPlayerCopy[object] = x >= blankEnd && !copyPending;
+        }
         if (x < blankEnd)
-            vcs->position[address - tiaResp0] = blankEnd + offset - (x >= 5 ? 1 : 2);
+            vcs->position[object] = blankEnd + offset - (x >= 5 ? 1 : 2);
         else
-            vcs->position[address - tiaResp0] = wrap_position(x + offset);
+            vcs->position[object] = wrap_position(x + offset);
     } else if (address == tiaGrp0) {
         vcs->delayedGraphics[1] = vcs->tia[tiaGrp1];
     } else if (address == tiaGrp1) {
         vcs->delayedGraphics[0] = vcs->tia[tiaGrp0];
         vcs->delayedGraphics[2] = vcs->tia[tiaEnabl];
     } else if (address == tiaHmove) {
-        const bool extendBlank = vcs->horizontalClock < firstPixel;
+        // At clock zero the new scanline clears the blanking extension.
+        // A delayed HMOVE arriving on that clock still applies its motion.
+        const bool extendBlank = vcs->horizontalClock != 0 && vcs->horizontalClock < firstPixel;
         const bool offsetObjects = extendBlank && !vcs->hmoveBlank;
         if (extendBlank)
             vcs->hmoveBlank = true;
         vcs->motionClock = 0;
         vcs->moving = true;
         for (unsigned i = 0; i < 5; ++i) {
-            const int nibble = vcs->tia[tiaHmp0 + i] >> 4;
-            vcs->motion[i] = offsetObjects ? nibble ^ 8 : (nibble >= 8 ? nibble - 16 : nibble);
+            vcs->motion[i] = (vcs->tia[tiaHmp0 + i] >> 4) ^ 8;
             if (offsetObjects)
                 vcs->position[i] = wrap_position(vcs->position[i] + 8);
         }
@@ -253,13 +473,9 @@ static void tia_write(Vcs *vcs, unsigned address, uint8_t value) {
     else
         apply_tia_write(vcs, address, value);
 }
-static uint8_t joystick_port(unsigned keys) {
-    uint8_t port = 0xff;
-    if (keys & vcsUp) port &= 0xef;
-    if (keys & vcsDown) port &= 0xdf;
-    if (keys & vcsLeft) port &= 0xbf;
-    if (keys & vcsRight) port &= 0x7f;
-    return port;
+static uint8_t joystick_port(const Vcs *vcs) {
+    const unsigned directions = vcsUp | vcsDown | vcsLeft | vcsRight;
+    return (uint8_t)~(((vcs->joystick & directions) << 4) | (vcs->joystick2 & directions));
 }
 
 static void tick_riot(Vcs *vcs) {
@@ -274,8 +490,14 @@ static void tick_riot(Vcs *vcs) {
 }
 
 static void write_bus(Vcs *vcs, unsigned address, uint8_t data) {
-    if (address & 0x1000)
-        return;  // The hotspot was handled before the bus direction is decoded.
+    if (address & 0x1000) {
+        const unsigned offset = address & 0xfff;
+        if (vcs->mapper == vcsDPC && offset >= 0x40 && offset < 0x80)
+            dpc_write(&vcs->dpc, offset, data);
+        else if (offset < mappers[vcs->mapper].ramSize)
+            vcs->cartRam[offset] = data;
+        return;
+    }
     if ((address & 0x0280) == 0x0080)
         vcs->ram[address & 0x7f] = data;
     else if ((address & 0x0294) == 0x0294) {
@@ -298,21 +520,33 @@ static void cpu_cycle(Vcs *vcs) {
     const bool halted = vcs->waitForScanline;
     for (int i = 0; i < 3; ++i)
         color_clock(vcs);
+    if (++vcs->audio.cycles == vcsAudioCpuCycles) {
+        vcs->audio.cycles = 0;
+        vcsAudioTick(&vcs->audio, vcs->tia + tiaAudc0);
+    }
     tick_riot(vcs);
-    if ((vcs->tia[tiaVblank] & 0x40) && (vcs->joystick & vcsFire))
-        vcs->fireLatched = true;
+    if (vcs->tia[tiaVblank] & 0x40) {
+        vcs->fireLatched[0] |= (vcs->joystick & vcsFire) != 0;
+        vcs->fireLatched[1] |= (vcs->joystick2 & vcsFire) != 0;
+    }
     if (halted)
         vcs->pins |= M6502_RDY;
     else
         vcs->pins &= ~M6502_RDY;
 
     const unsigned address = M6502_GET_ADDR(vcs->pins) & 0x1fff;
+    if (vcs->mapper == vcsDPC) {
+        dpc_tick(vcs);
+        // The RNG is clocked by cartridge selection, including program fetches.
+        if (address & 0x1000)
+            dpc_select(&vcs->dpc);
+    }
     if (address & 0x1000)
         cart_hotspot(vcs, address);
     if ((vcs->pins & M6502_RW) != 0) {
         uint8_t data = vcs->dataBus;
         if (address & 0x1000u)
-            data = vcs->cart[vcs->bank * vcsCartSize + (address & (vcs->mapper == vcsFlat2K ? 0x7ff : 0xfff))];
+            data = cart_read(vcs, address);
         else if ((address & 0x0280) == 0x0080)
             data = vcs->ram[address & 0x7f];
         else if ((address & 0x0280) == 0x0280) {
@@ -321,7 +555,7 @@ static void cpu_cycle(Vcs *vcs) {
                 if (reg & 1)
                     data = vcs->riotPort[reg];
                 else {
-                    uint8_t input = reg == 0 ? joystick_port(vcs->joystick) : (0x37 | vcs->consoleSwitches);
+                    uint8_t input = reg == 0 ? joystick_port(vcs) : (0x37 | vcs->consoleSwitches);
                     if (reg == 2 && (vcs->joystick & vcsConsoleReset)) input &= 0xfe;
                     if (reg == 2 && (vcs->joystick & vcsSelect)) input &= 0xfd;
                     const uint8_t output = vcs->riotPort[reg + 1];
@@ -341,10 +575,11 @@ static void cpu_cycle(Vcs *vcs) {
             const unsigned reg = address & 0x0f;
             if (reg < 8)
                 data = (data & 0x3f) | vcs->collisions[reg];
-            else if (reg == tiaInpt4)
-                data = (data & 0x7f) | (((vcs->joystick & vcsFire) || vcs->fireLatched) ? 0 : 0x80);
-            else if (reg == tiaInpt4 + 1)
-                data |= 0x80;
+            else if (reg == tiaInpt4 || reg == tiaInpt4 + 1) {
+                const unsigned player = reg - tiaInpt4;
+                const unsigned keys = player == 0 ? vcs->joystick : vcs->joystick2;
+                data = (data & 0x7f) | (((keys & vcsFire) || vcs->fireLatched[player]) ? 0 : 0x80);
+            }
         }
         vcs->dataBus = data;
         M6502_SET_DATA(vcs->pins, data);
@@ -352,6 +587,16 @@ static void cpu_cycle(Vcs *vcs) {
         const uint8_t data = M6502_GET_DATA(vcs->pins);
         vcs->dataBus = data;
         write_bus(vcs, address, data);
+    }
+
+    if (vcs->mapper == vcsFE) {
+        // The stack-page hotspot latches D5 from the following bus cycle.
+        if (vcs->feArmed) {
+            vcs->bank = (vcs->dataBus & 0x20) == 0;
+            vcs->feArmed = false;
+        } else {
+            vcs->feArmed = address == 0x01fe;
+        }
     }
 
     vcs->pins = m6502_tick(&vcs->cpu, vcs->pins);
@@ -366,17 +611,37 @@ void vcsResetCart(Vcs *vcs, const uint8_t *rom, VcsMapper mapper) {
     memset(vcs, 0, sizeof(*vcs));
     vcs->cart = rom;
     vcs->mapper = mapper;
-    vcs->bank = startup_bank(mapper);
+    vcs->bank = mappers[mapper].startupBank;
+    vcs->cartSegments[0] = 4;
+    vcs->cartSegments[1] = 5;
+    vcs->cartSegments[2] = 6;
+    vcs->dpc.random = 1;
     vcs->consoleSwitches = vcsColor;
+    // The RIOT timer runs at power-on, before the first software timer write.
+    vcs->timerCycles = vcs->timerDivider = 1024;
     vcs->pins = m6502_init(&vcs->cpu, &config);
     vcs->tia[tiaVblank] = 2;
 }
 
+static void begin_audio_block(Vcs *vcs, unsigned joystick) {
+    vcs->joystick = joystick;
+    vcs->audio.count = 0;
+    vcs->audio.startLevel = vcs->audio.level;
+}
+
 bool vcsFrame(Vcs *vcs, unsigned joystick) {
     const unsigned before = vcs->frames;
-    vcs->joystick = joystick;
+    begin_audio_block(vcs, joystick);
     // Bound the work even if a cartridge fails to drive the vertical signals.
     for (int cycle = 0; cycle < 2 * cyclesPerNtscFrame && vcs->frames == before; ++cycle)
+        cpu_cycle(vcs);
+    return vcs->frames != before;
+}
+
+bool vcsRunCycles(Vcs *vcs, unsigned joystick, unsigned cycles) {
+    const unsigned before = vcs->frames;
+    begin_audio_block(vcs, joystick);
+    for (unsigned cycle = 0; cycle < cycles; ++cycle)
         cpu_cycle(vcs);
     return vcs->frames != before;
 }

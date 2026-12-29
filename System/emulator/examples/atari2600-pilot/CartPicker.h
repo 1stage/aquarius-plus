@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+void drawAtariControls(void *buffer, int pitch, uint8_t switches);
+
 class CartPicker {
 public:
     enum class Result { pending, demo, cartridge };
@@ -26,13 +28,21 @@ public:
     size_t romSize() const { return received; }
 
 private:
+    struct Entry {
+        std::string name;
+        bool directory;
+    };
+
     int command(uint8_t code, int arg = -1, const std::string *path = nullptr);
     int receive() const;
+    std::string folderPath() const;
+    void restartScan();
     void scan();
     Result readCart();
 
     const AqplusCoreHost host;
-    std::vector<std::string> entries;
+    std::vector<std::string> folders;
+    std::vector<Entry> entries;
     size_t selected = 0;
     unsigned visited = 0;
     size_t received = 0;

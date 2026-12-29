@@ -1,18 +1,34 @@
 #pragma once
 
 #include "chips/m6502.h"
+#include "VcsAudio.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-enum { vcsWidth = 160, vcsHeight = 192, vcsCartSize = 4096, vcsMaxCartSize = 32768 };
+enum { vcsWidth = 160, vcsNtscHeight = 264, vcsMaxHeight = 312, vcsCartSize = 4096, vcsMaxCartSize = 65536 };
 enum { vcsUp = 1, vcsDown = 2, vcsLeft = 4, vcsRight = 8, vcsFire = 16, vcsSelect = 32, vcsConsoleReset = 64 };
 enum { vcsColor = 0x08, vcsLeftExpert = 0x40, vcsRightExpert = 0x80 };
 
 typedef enum {
-    vcsUnsupported, vcsFlat2K, vcsFlat4K, vcsF8, vcsF6, vcsF4
+    vcsUnsupported, vcsFlat2K, vcsFlat4K, vcsF8, vcsF6, vcsF4,
+    vcsF8SC, vcsF6SC, vcsF4SC, vcsFA, vcsEF, vcsEFSC, vcsE0, vcsFE, vcsDPC
 } VcsMapper;
+
+typedef struct {
+    uint16_t counter;
+    uint8_t top;
+    uint8_t bottom;
+    bool flag;
+    bool music;
+} VcsDpcFetcher;
+
+typedef struct {
+    VcsDpcFetcher fetchers[8];
+    unsigned oscillatorPhase;
+    uint8_t random;
+} VcsDpc;
 
 typedef struct {
     uint8_t address;
@@ -26,6 +42,10 @@ typedef struct {
     const uint8_t *cart;
     unsigned bank;
     VcsMapper mapper;
+    uint8_t cartRam[256];
+    uint8_t cartSegments[3];
+    bool feArmed;
+    VcsDpc dpc;
     uint8_t ram[128];
     uint8_t riotPort[4];
     uint8_t tia[64];
@@ -34,20 +54,28 @@ typedef struct {
     VcsTiaWrite tiaWrites[3];
     unsigned tiaWriteCount;
     int position[5];
-    int motion[5];
+    bool skipPrimaryPlayerCopy[2];
+    unsigned motion[5];
     unsigned motionClock;
     bool moving;
     unsigned joystick;
+    unsigned joystick2;
     uint8_t consoleSwitches;
     uint8_t dataBus;
     unsigned horizontalClock;
     unsigned scanlines;
     unsigned lastSyncLine;
     unsigned linesBetweenSync;
+    unsigned firstPictureLine;
+    unsigned captureHeight;
     unsigned visibleLines;
+    unsigned pictureTop;
+    unsigned pictureHeight;
     unsigned renderedLines;
     unsigned frames;
     unsigned pictureIndex;
+    unsigned videoProbeFrames;
+    unsigned palSignalFrames;
     unsigned timerDivider;
     unsigned timerCycles;
     uint8_t timer;
@@ -58,15 +86,21 @@ typedef struct {
     bool playfieldReflect;
     bool playfieldOn;
     bool hmoveBlank;
-    bool fireLatched;
-    uint8_t pictures[2][vcsWidth * vcsHeight];
+    bool fireLatched[2];
+    bool pal;
+    VcsAudio audio;
+    uint8_t pictures[2][vcsWidth * vcsMaxHeight];
 } Vcs;
 
 void vcsReset(Vcs *vcs, const uint8_t *cart4k);
 void vcsResetCart(Vcs *vcs, const uint8_t *rom, VcsMapper mapper);
 VcsMapper vcsMapperForSize(size_t size);
+VcsMapper vcsDetectMapper(const uint8_t *rom, size_t size);
+size_t vcsMapperSize(VcsMapper mapper);
+bool vcsMapperAcceptsSize(VcsMapper mapper, size_t size);
 bool vcsValidResetVector(const uint8_t *rom, VcsMapper mapper);
 bool vcsFrame(Vcs *vcs, unsigned joystick);
+bool vcsRunCycles(Vcs *vcs, unsigned joystick, unsigned cycles);
 const uint8_t *vcsPicture(const Vcs *vcs);
 
 #ifdef __cplusplus

@@ -1,6 +1,7 @@
 #include "AqKeyboardDefs.h"
 #include "CartPicker.h"
 #include "CorePlugin.h"
+#include "HID/GameCtrl.h"
 #include "VcsVideo.h"
 
 #include <algorithm>
@@ -9,18 +10,49 @@
 #include <new>
 
 namespace {
+constexpr unsigned cartridgeStartupLimit = 60;
+constexpr unsigned palStartupProbe = 8;
+constexpr unsigned joystickButtons = vcsUp | vcsDown | vcsLeft | vcsRight | vcsFire;
+constexpr unsigned gamepadResume = 1 << 7;
+constexpr unsigned gamepadPicker = 1 << 8;
+
+unsigned gamepadButtons(const GamePadData &pad) {
+    constexpr unsigned directions = GCB_DPAD_UP | GCB_DPAD_DOWN | GCB_DPAD_LEFT | GCB_DPAD_RIGHT;
+    unsigned buttons = pad.buttons;
+    if ((buttons & directions) == 0) {
+        // Allow diagonals and prefer the D-pad when it is in use.
+        constexpr int deadZone = 48;
+        if (pad.ly < -deadZone) buttons |= GCB_DPAD_UP;
+        if (pad.ly > deadZone) buttons |= GCB_DPAD_DOWN;
+        if (pad.lx < -deadZone) buttons |= GCB_DPAD_LEFT;
+        if (pad.lx > deadZone) buttons |= GCB_DPAD_RIGHT;
+    }
+    return ((buttons & GCB_DPAD_UP) ? vcsUp : 0) | ((buttons & GCB_DPAD_DOWN) ? vcsDown : 0) |
+           ((buttons & GCB_DPAD_LEFT) ? vcsLeft : 0) | ((buttons & GCB_DPAD_RIGHT) ? vcsRight : 0) |
+           ((buttons & GCB_A) ? vcsFire : 0) | ((buttons & GCB_B) ? gamepadResume : 0) |
+           ((buttons & GCB_VIEW) ? gamepadPicker : 0);
+}
+
 struct Core {
     Vcs vcs{};
+    Vcs startingCart{};
+    VcsPhosphor phosphor;
     CartPicker picker;
     std::array<uint8_t, vcsMaxCartSize> cartridge{};
     VcsMapper currentMapper = vcsUnsupported;
     uint8_t consoleSwitches = vcsColor;
-    unsigned joystick = 0;
+    unsigned keyboardJoystick = 0;
+    unsigned gamepads[2] = {};
+    unsigned newGamepadButtons = 0;
     uint64_t keys = 0;
     uint64_t newKeys = 0;
+    bool helpVisible = false;
+    bool pickerUsedFire = false;
     bool selected = false;
     size_t length = 0;
     size_t replyOffset = 0;
+    unsigned startupFrames = 0;
+    unsigned palClockRemainder = 0;
     std::array<uint8_t, 2049> request{};
     std::array<uint8_t, 8> reply{};
     std::array<uint8_t, 2048> text{}, font{};
@@ -29,75 +61,124 @@ struct Core {
     explicit Core(const AqplusCoreHost &host) : picker(host) { reset(); }
 
     void reset() {
-        if (currentMapper != vcsUnsupported)
+        if (startupFrames) {
+            startupFrames = 0;
+            picker.status.clear();
+        }
+        if (currentMapper != vcsUnsupported) {
+            const bool pal = vcs.pal;
             vcsResetCart(&vcs, cartridge.data(), currentMapper);
-        else
+            vcs.pal = pal;
+        } else {
             resetJoystickCart(vcs);
-        joystick = 0;
+        }
+        palClockRemainder = 0;
+        phosphor.reset();
+        helpVisible = false;
+        keyboardJoystick = newGamepadButtons = 0;
         keys = newKeys = 0;
     }
 
     void frame(int16_t *audio, unsigned frames) {
-        if (audio)
-            std::fill_n(audio, size_t{frames} * 2, int16_t{0});
-
         const auto pressed = [&](int key) { return (newKeys & (uint64_t{1} << key)) != 0; };
-        if (pressed(KEY_C)) consoleSwitches ^= vcsColor;
-        if (pressed(KEY_2)) consoleSwitches ^= vcsLeftExpert;
-        if (pressed(KEY_3)) consoleSwitches ^= vcsRightExpert;
-        if (picker.visible) {
-            if (pressed(KEY_Z)) {
+        const unsigned pad = newGamepadButtons;
+        newGamepadButtons = 0;
+        const bool tab = pressed(KEY_TAB) && !(keys & (uint64_t{1} << KEY_CTRL));
+        if (!picker.visible && tab) {
+            helpVisible = !helpVisible;
+        } else if (!helpVisible) {
+            if (pressed(KEY_C)) consoleSwitches ^= vcsColor;
+            if (pressed(KEY_2)) consoleSwitches ^= vcsLeftExpert;
+            if (pressed(KEY_3)) consoleSwitches ^= vcsRightExpert;
+        }
+        if (!helpVisible && picker.visible) {
+            if (pressed(KEY_Z) || (pad & gamepadResume)) {
+                startupFrames = 0;
                 picker.dismiss();
+            } else if (startupFrames) {
+                advanceCartridgeStartup();
             } else {
-                if (pressed(KEY_UP)) picker.move(-1);
-                if (pressed(KEY_DOWN)) picker.move(1);
+                if (pressed(KEY_UP) || (pad & vcsUp)) picker.move(-1);
+                if (pressed(KEY_DOWN) || (pad & vcsDown)) picker.move(1);
                 if (pressed(KEY_PGUP)) picker.move(-17);
                 if (pressed(KEY_PGDN)) picker.move(17);
-                if (pressed(KEY_X) || pressed(KEY_RETURN)) picker.choose();
+                if (pressed(KEY_X) || pressed(KEY_RETURN) || (pad & vcsFire)) {
+                    if (pad & vcsFire)
+                        pickerUsedFire = (gamepads[0] & vcsFire) != 0;
+                    picker.choose();
+                }
                 switch (picker.update()) {
                 case CartPicker::Result::demo:
                     currentMapper = vcsUnsupported;
                     resetJoystickCart(vcs);
+                    phosphor.selectCartridge(nullptr, 0);
                     picker.dismiss();
                     break;
                 case CartPicker::Result::cartridge:
-                    tryCartridge();
+                    vcsResetCart(&startingCart, picker.data.data(), picker.mapper);
+                    startupFrames = cartridgeStartupLimit;
+                    picker.status = "Starting cartridge...";
                     break;
                 case CartPicker::Result::pending: break;
                 }
             }
-        } else if (pressed(KEY_R)) {
+        } else if (!helpVisible && !tab && (pressed(KEY_R) || (pad & gamepadPicker))) {
             picker.show();
         }
         newKeys = 0;
-        if (picker.visible)
+        if (picker.visible || helpVisible) {
+            if (audio)
+                std::fill_n(audio, size_t{frames} * 2, int16_t{0});
             return;
+        }
         vcs.consoleSwitches = consoleSwitches;
-        vcsFrame(&vcs, joystick);
+        const unsigned pad1 = gamepads[0] & joystickButtons;
+        const unsigned joystick = keyboardJoystick | (pickerUsedFire ? pad1 & ~vcsFire : pad1);
+        vcs.joystick2 = gamepads[1] & joystickButtons;
+        bool updated;
+        if (vcs.pal) {
+            // Three TIA color clocks per CPU cycle and 60 Aquarius+ host updates
+            // per second. Carry the fraction so audio also keeps PAL time.
+            constexpr unsigned palColorClocks = 3546894;
+            constexpr unsigned palClockDivisor = 3 * 60;
+            const unsigned clocks = palClockRemainder + palColorClocks;
+            updated = vcsRunCycles(&vcs, joystick, clocks / palClockDivisor);
+            palClockRemainder = clocks % palClockDivisor;
+        } else {
+            updated = vcsFrame(&vcs, joystick);
+        }
+        if (updated)
+            phosphor.update(vcs);
+        vcsAudioOutput(&vcs.audio, audio, frames);
     }
 
-    void tryCartridge() {
-        Vcs test{};
-        vcsResetCart(&test, picker.data.data(), picker.mapper);
-        test.consoleSwitches = consoleSwitches;
-        for (int i = 0; i < 4; ++i) {
-            if (vcsFrame(&test, 0) && test.renderedLines >= 120 && test.hasSync) {
-                std::copy_n(picker.data.begin(), picker.romSize(), cartridge.begin());
-                vcs = test;
-                vcs.cart = cartridge.data();
-                currentMapper = picker.mapper;
-                picker.dismiss();
-                return;
-            }
+    void advanceCartridgeStartup() {
+        startingCart.consoleSwitches = consoleSwitches;
+        const bool frameReady = vcsFrame(&startingCart, 0) && startingCart.renderedLines >= 120;
+        // Let a likely PAL game settle before showing the first picture.
+        const bool probingPal = !startingCart.pal && startingCart.palSignalFrames != 0 &&
+                                startupFrames > cartridgeStartupLimit - palStartupProbe;
+        if (frameReady && !probingPal) {
+            std::copy_n(picker.data.begin(), picker.romSize(), cartridge.begin());
+            vcs = startingCart;
+            vcs.cart = cartridge.data();
+            palClockRemainder = 0;
+            currentMapper = picker.mapper;
+            phosphor.selectCartridge(cartridge.data(), picker.romSize());
+            startupFrames = 0;
+            picker.dismiss();
+        } else if (--startupFrames == 0) {
+            picker.status = "No usable picture. Try another ROM.";
         }
-        picker.status = "No usable picture. Try another ROM.";
     }
 
     void pixels(void *buffer, int pitch) const {
         if (picker.visible)
             picker.pixels(buffer, pitch, consoleSwitches);
         else
-            vcsPixels(vcs, buffer, pitch);
+            vcsPixels(vcs, buffer, pitch, phosphor.picture());
+        if (helpVisible)
+            drawAtariControls(buffer, pitch, consoleSwitches);
         std::array<uint32_t, 16> colors{};
         for (size_t i = 0; i < colors.size(); ++i) {
             const unsigned value = palette[2 * i] | (unsigned{palette[2 * i + 1]} << 8);
@@ -139,10 +220,22 @@ struct Core {
         newKeys |= latest & ~keys;
         keys = latest;
         const auto pressed = [&](int key) { return (keys & (uint64_t{1} << key)) != 0; };
-        joystick = (pressed(KEY_UP) ? vcsUp : 0) | (pressed(KEY_DOWN) ? vcsDown : 0) |
-                   (pressed(KEY_LEFT) ? vcsLeft : 0) | (pressed(KEY_RIGHT) ? vcsRight : 0) |
-                   (pressed(KEY_SPACE) ? vcsFire : 0) | (pressed(KEY_S) ? vcsSelect : 0) |
-                   (pressed(KEY_1) ? vcsConsoleReset : 0);
+        keyboardJoystick = (pressed(KEY_UP) ? vcsUp : 0) | (pressed(KEY_DOWN) ? vcsDown : 0) |
+                           (pressed(KEY_LEFT) ? vcsLeft : 0) | (pressed(KEY_RIGHT) ? vcsRight : 0) |
+                           (pressed(KEY_SPACE) ? vcsFire : 0) | (pressed(KEY_S) ? vcsSelect : 0) |
+                           (pressed(KEY_1) ? vcsConsoleReset : 0);
+    }
+
+    void updateGamepad(unsigned player) {
+        GamePadData data;
+        std::memcpy(&data, request.data() + 1, sizeof(data));
+        const unsigned buttons = gamepadButtons(data);
+        if (player == 0) {
+            newGamepadButtons |= buttons & ~gamepads[0];
+            if (!(buttons & vcsFire))
+                pickerUsedFire = false;
+        }
+        gamepads[player] = buttons;
     }
 
     void write(const void *data, size_t size) {
@@ -151,16 +244,20 @@ struct Core {
         std::memcpy(request.data() + length, data, size);
         length += size;
         if (length == 2) {
-            constexpr char name[] = "Atari 2600 demo ";
+            constexpr char name[] = "Atari 2600      ";
             switch (request[0]) {
             case 0x01: reset(); break;
-            case 0xf8: reply = {1, 0, 1, 0}; break;
+            case 0xf8: reply = {1, coreFlagGamepadReports, 1, 0}; break;
             case 0xf9: std::memcpy(reply.data(), name, 8); break;
             case 0xfa: std::memcpy(reply.data(), name + 8, 8); break;
             }
         }
         switch (request[0]) {
         case 0x10: if (length == 9) updateJoystick(); break;
+        case 0x14:
+        case 0x15:
+            if (length == 1 + sizeof(GamePadData)) updateGamepad(request[0] - 0x14);
+            break;
         case 0xf4: overlay(text); break;
         case 0xf5: overlay(font); break;
         case 0xf6: overlay(palette); break;

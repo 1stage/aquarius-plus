@@ -20,7 +20,16 @@ add_custom_command(
     VERBATIM
 )
 
-add_library(vcs-machine STATIC Vcs.c)
+set(audio_cart "${CMAKE_CURRENT_BINARY_DIR}/TIA Audio Check.a26")
+add_custom_command(
+    OUTPUT "${audio_cart}"
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/MakeTiaAudioCheckCart.py" "${audio_cart}"
+    DEPENDS MakeTiaAudioCheckCart.py MakeJoystickCart.py
+    VERBATIM
+)
+add_custom_target(vcs-audio-check-cart ALL DEPENDS "${audio_cart}")
+
+add_library(vcs-machine STATIC Vcs.c VcsAudio.c)
 target_compile_features(vcs-machine PRIVATE c_std_11)
 target_include_directories(vcs-machine PUBLIC "${CHIPS_SOURCE_DIR}")
 
@@ -49,6 +58,7 @@ if (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sdl}/lib/x64/SDL2.dll" "$<TARGET_FILE_DIR:atari2600-laptop>")
 
     add_library(a26d MODULE AqplusPlugin.cpp CartPicker.cpp)
+    set_target_properties(a26d PROPERTIES OUTPUT_NAME 2600)
     target_include_directories(a26d PRIVATE "${emulator}/fpga_cores" "${emulator}/esp32" "${emulator}/esp32/FpgaCores")
     target_link_libraries(a26d PRIVATE vcs-video)
 endif()

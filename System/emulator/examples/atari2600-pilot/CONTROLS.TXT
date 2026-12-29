@@ -1,23 +1,59 @@
-Atari 2600 - Windows Pilot
+Atari 2600
 
-Aquarius+
+Run go2600.aqx from /cores/2600.
+
+On either platform
 Ctrl+Tab       Open the Aquarius+ overlay
-Ctrl+Esc       Reset the current cartridge
-
-Picker
-Up/Down        Move one entry
-Page Up/Down   Move one page
-Enter or X     Load the selected cartridge
-Z              Resume the current cartridge
-
-In the guest
+Tab            Open or close the 2600 controls during gameplay
 Arrows         Joystick
 Space          Fire
+
+Aquarius+ hardware
+Ctrl+Esc       Reset the current cartridge
+roms/CART.BIN  Cartridge opened by the core at startup
+
+Windows emulator Cartridge Selector
+Up/Down        Move one entry
+Page Up/Down   Move one page
+Enter or X     Open a folder or load a cartridge
+Up one folder  Return to the parent inside roms
+Z              Resume the current cartridge
+
+Windows emulator gamepads
+First gamepad  Player 1 (left port)
+Second gamepad Player 2 (right port)
+D-pad/stick    Joystick directions
+A              Fire
+Player 1 can use View (Back) to open the selector, Up/Down to move,
+A to open a folder or load a cartridge, and B to resume.
+
+Joystick Ports Check.a26
+Find it under roms/Compatibility Tests on the test card.
+P1 and P2 show each player's direction, including diagonals, and fire.
+C toggles TV Type. 2 and 3 toggle the left and right difficulty.
+The Select lever stays down while S is held. 1 resets the test display.
+
+Windows emulator reset
+Use System > Reset Aquarius+ (warm) or (cold).
+Both restart the loaded cartridge. If you reset from the picker,
+press Z to see the restarted game. A fresh core launch opens the picker.
+
+Windows emulator console switches
 R              Open the cartridge picker
 S              Game Select
-1              Game Reset
+1              Atari Game Reset switch, when the game uses it
 C              Color / black and white
 2              Left difficulty A or B
 3              Right difficulty A or B
 
-The picker shows the current switch positions.
+Tab Help shows the current TV Type and difficulty switch positions.
+The Windows core pauses the cartridge while Help is open.
+
+TIA Audio Check.a26 in the Windows picker
+Left           Lower tone, TIA channel 0
+Right          Higher tone, TIA channel 1
+Up             Both tones together
+Down           Noise
+Space          Hold with an arrow to lower its volume
+Release the arrows for silence. Both voices play through both speakers.
+Use System > Enable sound if the emulator audio is disabled.

@@ -1,5 +1,6 @@
 #include "UI.h"
 #include <SDL.h>
+#include <array>
 
 #include "EmuState.h"
 #include "Audio.h"
@@ -34,9 +35,12 @@ public:
     int                 textureHeight = 0;
     SDL_Window         *window        = nullptr;
     SDL_Renderer       *renderer      = nullptr;
-    SDL_GameController *gameCtrl      = nullptr;
-    int                 gameCtrlIdx   = -1;
-    GamePadData         gamePadData;
+    struct Controller {
+        SDL_GameController *handle = nullptr;
+        SDL_JoystickID id = -1;
+        GamePadData data{};
+    };
+    std::array<Controller, 2> controllers{};
     bool                allowTyping    = false;
     bool                first          = true;
     int                 emulationSpeed = 1;
@@ -46,7 +50,6 @@ public:
     void start(const std::string &typeInStr) override {
         auto config = Config::instance();
 
-        memset(&gamePadData, 0, sizeof(gamePadData));
         setSDCardPath(config->sdCardPath);
 
         if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER | SDL_INIT_GAMECONTROLLER) != 0) {
@@ -113,6 +116,9 @@ public:
         ImGui_ImplSDL2_Shutdown();
         ImGui::DestroyContext();
 
+        for (auto &controller : controllers)
+            if (controller.handle)
+                SDL_GameControllerClose(controller.handle);
         SDL_DestroyRenderer(renderer);
         SDL_DestroyWindow(window);
         SDL_Quit();
@@ -164,6 +170,18 @@ public:
         }
     }
 
+    Controller *findController(SDL_JoystickID id) {
+        for (auto &controller : controllers)
+            if (controller.handle && controller.id == id)
+                return &controller;
+        return nullptr;
+    }
+
+    void reportController(const Controller &controller) {
+        if (auto core = FpgaCore::get())
+            core->gamepadReport(static_cast<unsigned>(&controller - controllers.data()), controller.data);
+    }
+
     void mainLoop() {
         ImGuiIO &io         = ImGui::GetIO();
         auto    &platformIO = ImGui::GetPlatformIO();
@@ -177,6 +195,7 @@ public:
         // listingReloaded();
 
         bool done = false;
+        bool overlayWasVisible = false;
         while (!done) {
             auto emuState = EmuState::get();
             if (emuState) {
@@ -211,32 +230,36 @@ public:
                     }
 
                     case SDL_CONTROLLERDEVICEADDED: {
-                        if (!gameCtrl) {
-                            gameCtrlIdx = event.cdevice.which;
-                            gameCtrl    = SDL_GameControllerOpen(gameCtrlIdx);
-
-                            memset(&gamePadData, 0, sizeof(gamePadData));
-                            auto fpgaCore = FpgaCore::get();
-                            if (fpgaCore)
-                                fpgaCore->gamepadReport(0, gamePadData);
+                        // SDL uses a device index on add and an instance ID for later events.
+                        const int device = event.cdevice.which;
+                        const auto id = SDL_JoystickGetDeviceInstanceID(device);
+                        if (id < 0 || findController(id))
+                            break;
+                        for (auto &controller : controllers) {
+                            if (controller.handle)
+                                continue;
+                            if (auto handle = SDL_GameControllerOpen(device)) {
+                                controller = {handle, id, {}};
+                                reportController(controller);
+                            }
+                            break;
                         }
                         break;
                     }
                     case SDL_CONTROLLERDEVICEREMOVED: {
-                        if (gameCtrlIdx == event.cdevice.which) {
-                            SDL_GameControllerClose(gameCtrl);
-                            gameCtrl    = nullptr;
-                            gameCtrlIdx = -1;
-
-                            memset(&gamePadData, 0, sizeof(gamePadData));
-                            auto fpgaCore = FpgaCore::get();
-                            if (fpgaCore)
-                                fpgaCore->gamepadReport(0, gamePadData);
+                        if (auto controller = findController(event.cdevice.which)) {
+                            SDL_GameControllerClose(controller->handle);
+                            *controller = {};
+                            reportController(*controller);
                         }
                         break;
                     }
 
                     case SDL_CONTROLLERAXISMOTION: {
+                        auto controller = findController(event.caxis.which);
+                        if (!controller)
+                            break;
+                        auto &gamePadData = controller->data;
                         switch (event.caxis.axis) {
                             case SDL_CONTROLLER_AXIS_LEFTX: gamePadData.lx = event.caxis.value / 256; break;
                             case SDL_CONTROLLER_AXIS_LEFTY: gamePadData.ly = event.caxis.value / 256; break;
@@ -246,19 +269,17 @@ public:
                             case SDL_CONTROLLER_AXIS_TRIGGERRIGHT: gamePadData.rt = event.caxis.value / 128; break;
                         }
 
-                        auto fpgaCore = FpgaCore::get();
-                        if (fpgaCore)
-                            fpgaCore->gamepadReport(0, gamePadData);
+                        reportController(*controller);
                         break;
                     }
                     case SDL_CONTROLLERBUTTONDOWN:
                     case SDL_CONTROLLERBUTTONUP: {
-                        if (event.cbutton.button < 16) {
-                            gamePadData.buttons = (gamePadData.buttons & ~(1 << event.cbutton.button)) | ((event.cbutton.state & 1) << event.cbutton.button);
-
-                            auto fpgaCore = FpgaCore::get();
-                            if (fpgaCore)
-                                fpgaCore->gamepadReport(0, gamePadData);
+                        auto controller = findController(event.cbutton.which);
+                        if (controller && event.cbutton.button < 16) {
+                            const unsigned bit = 1u << event.cbutton.button;
+                            auto &buttons = controller->data.buttons;
+                            buttons = static_cast<uint16_t>((buttons & ~bit) | (event.cbutton.state == SDL_PRESSED ? bit : 0));
+                            reportController(*controller);
                         }
                         break;
                     }
@@ -271,6 +292,15 @@ public:
                         break;
                 }
             }
+
+            const bool overlayVisible = getDisplayOverlay()->isVisible();
+            if (overlayVisible && !overlayWasVisible) {
+                // Release input forwarded to the guest even when opening the overlay with the keyboard.
+                for (const auto &controller : controllers)
+                    if (controller.handle)
+                        reportController(controller);
+            }
+            overlayWasVisible = overlayVisible;
 
             // Emulate
             {

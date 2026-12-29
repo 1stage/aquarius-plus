@@ -10,6 +10,7 @@ namespace {
 // Aquarius ESP UART commands (esp32/UartProtocol.h).
 constexpr uint8_t openFile = 0x10, closeFile = 0x11, readFile = 0x12;
 constexpr uint8_t openDirectory = 0x16, closeDirectory = 0x17, readDirectory = 0x18;
+constexpr int directoryAttribute = 1;
 constexpr int endOfDirectory = 0xfc;
 constexpr unsigned rows = 17;
 
@@ -25,20 +26,36 @@ VcsMapper explicitMapper(std::string_view suffix) {
     if (suffix == ".f8") return vcsF8;
     if (suffix == ".f6") return vcsF6;
     if (suffix == ".f4") return vcsF4;
+    if (suffix == ".f8sc" || suffix == ".f8s") return vcsF8SC;
+    if (suffix == ".f6sc" || suffix == ".f6s") return vcsF6SC;
+    if (suffix == ".f4sc" || suffix == ".f4s") return vcsF4SC;
+    if (suffix == ".fa") return vcsFA;
+    if (suffix == ".ef") return vcsEF;
+    if (suffix == ".efsc" || suffix == ".efs") return vcsEFSC;
+    if (suffix == ".e0") return vcsE0;
+    if (suffix == ".fe") return vcsFE;
+    if (suffix == ".dpc") return vcsDPC;
     return vcsUnsupported;
 }
 
+bool validEntryName(const std::string &name) {
+    return !name.empty() && name.back() != '.' && name.back() != ' ' &&
+           name.find_first_of("/\\:") == std::string::npos &&
+           std::none_of(name.begin(), name.end(), [](unsigned char byte) { return byte < 32; });
+}
+
 bool isRom(const std::string &name) {
-    if (name.find_first_of("/\\:") != std::string::npos)
-        return false;
     const auto suffix = extension(name);
     return suffix == ".a26" || suffix == ".bin" || explicitMapper(suffix) != vcsUnsupported;
 }
 
-void row(void *buffer, int pitch, int index, std::string_view label, uint32_t paper, uint32_t ink) {
+constexpr uint32_t panelBackground = 0xff211a16, panelText = 0xffeee9e0, panelHighlight = 0xff6a4721;
+
+void row(void *buffer, int pitch, int index, std::string_view label, uint32_t paper, uint32_t ink,
+         int left = 0, size_t columns = 40) {
     for (int y = 0; y < 16; ++y) {
-        auto *dest = reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(buffer) + (32 + index * 16 + y) * pitch);
-        for (size_t column = 0; column < 40; ++column) {
+        auto *dest = reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(buffer) + (32 + index * 16 + y) * pitch) + left;
+        for (size_t column = 0; column < columns; ++column) {
             unsigned char glyph = column < label.size() ? label[column] : ' ';
             if (glyph < 32 || glyph >= 127)
                 glyph = '?';
@@ -50,6 +67,27 @@ void row(void *buffer, int pitch, int index, std::string_view label, uint32_t pa
         }
     }
 }
+}
+
+void drawAtariControls(void *buffer, int pitch, uint8_t switches) {
+    const auto line = [&](int index, std::string_view text, uint32_t paper = panelBackground) {
+        row(buffer, pitch, index, text, paper, panelText, 64, 32);
+    };
+    const std::string left = (switches & vcsLeftExpert) ? "A" : "B";
+    const std::string right = (switches & vcsRightExpert) ? "A" : "B";
+    line(5, " Atari 2600 controls", panelHighlight);
+    line(6, "");
+    line(7, " Arrows     Joystick");
+    line(8, " Space      Fire");
+    line(9, " S          Game Select");
+    line(10, " 1          Game Reset");
+    line(11, (switches & vcsColor) ? " C          TV Type (Color)" : " C          TV Type (B/W)");
+    line(12, " 2          Left difficulty (" + left + ")");
+    line(13, " 3          Right difficulty (" + right + ")");
+    line(14, " R/View     Open cartridge selector");
+    line(15, " Ctrl+Tab   Aquarius+ menu");
+    line(16, " System menu has warm/cold reset");
+    line(17, " Tab        Close help", panelHighlight);
 }
 
 int CartPicker::receive() const {
@@ -70,9 +108,27 @@ int CartPicker::command(uint8_t code, int arg, const std::string *path) {
 }
 
 void CartPicker::show() {
+    folders.clear();
+    visible = true;
+    restartScan();
+}
+
+std::string CartPicker::folderPath() const {
+    std::string path = "roms";
+    for (const auto &folder : folders) {
+        path += '/';
+        path += folder;
+    }
+    return path;
+}
+
+void CartPicker::restartScan() {
+    if (directory >= 0)
+        command(closeDirectory, directory);
+    directory = -1;
     entries.clear();
     selected = visited = 0;
-    visible = scanning = true;
+    scanning = true;
     status.clear();
 }
 
@@ -96,10 +152,21 @@ void CartPicker::choose() {
     if (file >= 0)
         return;
     if (selected == 0) {
-        choseDemo = true;
+        if (folders.empty()) {
+            choseDemo = true;
+        } else {
+            folders.pop_back();
+            restartScan();
+        }
         return;
     }
-    const auto path = "roms/" + entries[selected - 1];
+    const auto &entry = entries[selected - 1];
+    if (entry.directory) {
+        folders.push_back(entry.name);
+        restartScan();
+        return;
+    }
+    const auto path = folderPath() + '/' + entry.name;
     const int reply = command(openFile, 0, &path);
     if (reply < 0 || reply >= 0x80) {
         status = "Cannot open this cartridge.";
@@ -111,12 +178,12 @@ void CartPicker::choose() {
 }
 
 void CartPicker::scan() {
-    const std::string path = "roms";
     if (directory < 0) {
+        const auto path = folderPath();
         const int reply = command(openDirectory, -1, &path);
         if (reply < 0 || reply >= 0x80) {
             scanning = false;
-            status = "Copy Atari cartridge files to roms/";
+            status = folders.empty() ? "Copy Atari cartridge files to roms/" : "Cannot open this folder.";
             return;
         }
         directory = reply;
@@ -128,7 +195,7 @@ void CartPicker::scan() {
             directory = -1;
             scanning = false;
             if (reply != 0 && reply != endOfDirectory)
-                status = "Cannot finish reading roms/";
+                status = "Cannot finish reading this folder.";
             return;
         }
         for (int i = 0; i < 4; ++i)
@@ -139,8 +206,11 @@ void CartPicker::scan() {
         std::string name;
         for (int c = receive(); c > 0 && name.size() < 260; c = receive())
             name += static_cast<char>(c);
-        if (attributes >= 0 && !(attributes & 1) && isRom(name))
-            entries.push_back(std::move(name));
+        if (attributes >= 0 && validEntryName(name)) {
+            const bool folder = (attributes & directoryAttribute) != 0;
+            if (folder || isRom(name))
+                entries.push_back({std::move(name), folder});
+        }
     }
 }
 
@@ -175,13 +245,13 @@ CartPicker::Result CartPicker::readCart() {
 
     command(closeFile, file);
     file = -1;
-    const auto hint = explicitMapper(extension(entries[selected - 1]));
-    mapper = vcsMapperForSize(received);
+    const auto hint = explicitMapper(extension(entries[selected - 1].name));
+    mapper = hint == vcsUnsupported ? vcsDetectMapper(data.data(), received) : hint;
     if (!ok)
         status = "Cannot read this cartridge.";
     else if (mapper == vcsUnsupported)
-        status = "Use a 2, 4, 8, 16, or 32 KiB ROM.";
-    else if (hint != vcsUnsupported && hint != mapper)
+        status = "Unsupported cartridge size or mapper.";
+    else if (!vcsMapperAcceptsSize(mapper, received))
         status = "File size does not match the mapper.";
     else if (!vcsValidResetVector(data.data(), mapper))
         status = "Invalid cartridge reset vector.";
@@ -203,24 +273,50 @@ CartPicker::Result CartPicker::update() {
 }
 
 void CartPicker::pixels(void *buffer, int pitch, uint8_t switches) const {
-    constexpr uint32_t background = 0xff211a16, foreground = 0xffeee9e0, highlight = 0xff6a4721;
+    constexpr uint32_t background = panelBackground, foreground = panelText, highlight = panelHighlight;
     for (int y = 0; y < vcsCanvasHeight; ++y)
         std::fill_n(reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(buffer) + pitch * y), vcsCanvasWidth, background);
 
-    row(buffer, pitch, 0, " Atari 2600 cartridge picker", highlight, foreground);
-    row(buffer, pitch, 2, " roms/   .a26 .bin .f8 .f6 .f4", background, foreground);
+    row(buffer, pitch, 0, " Atari 2600 Cartridge Selector", highlight, foreground);
+    std::string location = folderPath() + '/';
+    constexpr size_t pathColumns = 39;
+    if (location.size() > pathColumns) {
+        constexpr std::string_view prefix = "roms/.../";
+        constexpr std::string_view suffix = ".../";
+        constexpr size_t remaining = pathColumns - prefix.size();
+        const size_t firstFolder = location.find('/', location.size() - remaining - 1) + 1;
+        // Keep full folder names when they fit, or abbreviate the current folder.
+        if (firstFolder < location.size()) {
+            location = std::string(prefix) + location.substr(firstFolder);
+        } else {
+            const std::string_view parent = folders.size() == 1 ? "roms/" : prefix;
+            location = std::string(parent) + folders.back().substr(0, pathColumns - parent.size() - suffix.size()) +
+                       std::string(suffix);
+        }
+    }
+    row(buffer, pitch, 2, " " + location, background, foreground);
     const size_t first = selected / rows * rows;
     for (size_t i = first; i < first + rows && i <= entries.size(); ++i) {
-        const std::string name = i == 0 ? "Joystick Check (built in)" : entries[i - 1];
-        row(buffer, pitch, static_cast<int>(i - first + 3), " " + name,
+        std::string name;
+        if (i == 0) {
+            name = folders.empty() ? "  Joystick Check (built in)" : " Up one folder";
+        } else {
+            const auto &entry = entries[i - 1];
+            name = "  " + entry.name;
+            if (entry.directory)
+                name += '/';
+        }
+        row(buffer, pitch, static_cast<int>(i - first + 3), name,
             i == selected ? highlight : background, foreground);
     }
-    const auto message = status.empty() && scanning ? "Scanning roms/..." : status;
+    const auto message = status.empty() && scanning ? "Scanning folder..." : status;
     row(buffer, pitch, 21, " " + message, background, foreground);
-    std::string console = (switches & vcsColor) ? " C Color   2 Left " : " C B/W     2 Left ";
-    console += (switches & vcsLeftExpert) ? 'A' : 'B';
-    console += "   3 Right ";
-    console += (switches & vcsRightExpert) ? 'A' : 'B';
-    row(buffer, pitch, 22, console, background, foreground);
-    row(buffer, pitch, 23, " Arrows Move   X/Enter Load   Z Back", background, foreground);
+    row(buffer, pitch, 22, " C=          2=L Diff      3=R Diff", background, foreground);
+    const auto switchValue = [&](int column, std::string_view text) {
+        row(buffer, pitch, 22, text, background, 0xff72c8ff, column * 16, text.size());
+    };
+    switchValue(3, (switches & vcsColor) ? "Color" : "B/W");
+    switchValue(22, (switches & vcsLeftExpert) ? "A" : "B");
+    switchValue(36, (switches & vcsRightExpert) ? "A" : "B");
+    row(buffer, pitch, 23, " Up/Down Move Enter/A Open Z/B Resume", background, foreground);
 }

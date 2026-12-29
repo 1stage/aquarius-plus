@@ -24,13 +24,13 @@ int main(void) {
     if (!booted || vcs.renderedLines != 192 || vcs.linesBetweenSync != 262)
         fprintf(stderr, "Frame count %u, visible lines %u, sync interval %u.\n",
                 vcs.frames, vcs.renderedLines, vcs.linesBetweenSync);
-    test(booted && vcs.renderedLines == 192 && vcs.linesBetweenSync == 262,
+    test(booted && vcs.renderedLines == 192 && vcs.pictureHeight == 192 && vcs.linesBetweenSync == 262,
          "the guest produced 192 visible lines in a 262-line NTSC frame");
     test(pixel(&vcs, 32, 72) == 0x3e && pixel(&vcs, 124, 79) == 0x3e &&
          pixel(&vcs, 31, 72) == 0x82 && pixel(&vcs, 32, 80) == 0x82,
          "the TIA playfield rendered the mirrored four-clock markers");
 
-    uint8_t bootPicture[vcsWidth * vcsHeight];
+    uint8_t bootPicture[vcsWidth * 192];
     memcpy(bootPicture, vcsPicture(&vcs), sizeof(bootPicture));
     test(vcsFrame(&vcs, vcsRight | vcsDown | vcsFire) && pixel(&vcs, 36, 74) == 0xae &&
          pixel(&vcs, 120, 81) == 0xae && pixel(&vcs, 32, 72) == 0x82 && vcs.linesBetweenSync == 262,

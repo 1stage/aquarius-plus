@@ -100,7 +100,7 @@ try {
     $pluginName = [IO.Path]::GetFileNameWithoutExtension($coreName) + '.dll'
     Copy-Item -LiteralPath $plugin.FullName -Destination (Join-Path $platformDirectory $pluginName)
     if ($DisplayName) {
-        $DisplayName | Set-Content -LiteralPath (Join-Path $staging ($CoreFile + 'info')) -Encoding ascii
+        $DisplayName | Set-Content -LiteralPath (Join-Path $staging ($CoreFile + 'info')) -Encoding ascii -NoNewline
     }
 
     $manifest = [ordered]@{

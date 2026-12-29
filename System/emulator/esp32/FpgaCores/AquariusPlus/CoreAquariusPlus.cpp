@@ -31,6 +31,8 @@ class CoreAquariusPlus : public FpgaCore {
 public:
     SemaphoreHandle_t mutex;
     KbHcEmu           kbHcEmu;
+    const bool        sendGamepadReports = (getCoreInfo()->flags & coreFlagGamepadReports) != 0;
+    GamePadData       sentGamepads[2] = {};
     uint8_t           videoTimingMode   = 0;
     bool              useT80            = false;
     bool              forceTurbo        = false;
@@ -314,7 +316,25 @@ public:
 
     void gamepadReport(unsigned idx, const GamePadData &data) override {
         RecursiveMutexLock lock(mutex);
+        const bool overlayWasVisible = sendGamepadReports && getDisplayOverlay()->isVisible();
         kbHcEmu.gamepadReport(idx, data);
+        if (!sendGamepadReports || idx >= std::size(sentGamepads))
+            return;
+
+        // The Aquarius+ overlay consumes its own controller commands.
+        const auto report = overlayWasVisible || getDisplayOverlay()->isVisible() ? GamePadData{} : data;
+        if (memcmp(&sentGamepads[idx], &report, sizeof(report)) == 0)
+            return;
+
+        auto fpga = FPGA::instance();
+        RecursiveMutexLock fpgaLock(fpga->getMutex());
+        uint8_t cmd[1 + sizeof(report)];
+        cmd[0] = idx == 0 ? CMD_WRITE_GAMEPAD1 : CMD_WRITE_GAMEPAD2;
+        memcpy(cmd + 1, &report, sizeof(report));
+        fpga->spiSel(true);
+        fpga->spiTx(cmd, sizeof(cmd));
+        fpga->spiSel(false);
+        sentGamepads[idx] = report;
     }
 
     bool getGamePadData(unsigned idx, GamePadData &data) override {

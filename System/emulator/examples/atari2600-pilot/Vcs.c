@@ -30,7 +30,9 @@ VcsMapper vcsMapperForSize(size_t size) {
         case 12288: return vcsFA;
         case 16384: return vcsF6;
         case 32768: return vcsF4;
-        default: return dpc_image_size(size) ? vcsDPC : vcsUnsupported;
+        default:
+            if (vcsSuperchargerSize(size)) return vcsAR;
+            return dpc_image_size(size) ? vcsDPC : vcsUnsupported;
     }
 }
 
@@ -58,6 +60,7 @@ static const CartMapper mappers[] = {
     [vcsFE]     = {2, 0, 0, 0},
     [vcsDPC]    = {2, 1, 0x1ff8, 0},
     [vcsFlat1K] = {1, 0, 0, 0},
+    [vcsAR]     = {0},
 };
 
 static unsigned rom_window_size(VcsMapper mapper) {
@@ -67,12 +70,16 @@ static unsigned rom_window_size(VcsMapper mapper) {
 }
 
 size_t vcsMapperSize(VcsMapper mapper) {
+    if (mapper == vcsAR)
+        return vcsArBlockSize;
     if (mapper == vcsDPC)
         return dpcPayloadSize;
     return mappers[mapper].banks * rom_window_size(mapper);
 }
 
 bool vcsMapperAcceptsSize(VcsMapper mapper, size_t size) {
+    if (mapper == vcsAR)
+        return vcsSuperchargerSize(size);
     if (mapper == vcsDPC)
         return dpc_image_size(size);
     return mapper != vcsUnsupported && size == vcsMapperSize(mapper);
@@ -180,6 +187,8 @@ VcsMapper vcsDetectMapper(const uint8_t *rom, size_t size) {
 bool vcsValidResetVector(const uint8_t *rom, VcsMapper mapper) {
     if (mapper == vcsUnsupported)
         return false;
+    if (mapper == vcsAR)
+        return vcsValidSuperchargerImage(rom, vcsArBlockSize);
     const unsigned vector = mappers[mapper].startupBank * vcsCartSize + rom_window_size(mapper) - 4;
     const unsigned pc = rom_word(rom + vector);
     return (pc & 0x1000) != 0 && (mapper != vcsDPC || (pc & 0xfff) >= 0x40);
@@ -595,6 +604,58 @@ static void write_bus(Vcs *vcs, unsigned address, uint8_t data) {
         tia_write(vcs, address & 0x3f, data);
 }
 
+static uint8_t supercharger_read(Vcs *vcs, unsigned address) {
+    VcsSupercharger *ar = &vcs->supercharger;
+    const bool stalled = (vcs->pins & M6502_RDY) != 0;
+    if (ar->jumpBytes) {
+        // The two operands finish the CPU's JMP even if this load unmapped the BIOS.
+        const uint8_t data = (uint8_t)(ar->entry >> (ar->jumpBytes == 2 ? 0 : 8));
+        if (!stalled)
+            --ar->jumpBytes;
+        return data;
+    }
+    const unsigned bank = vcsSuperchargerBank(ar->config, address);
+    if (bank != vcsArBiosBank)
+        return ar->ram[bank * vcsArBankSize + (address & (vcsArBankSize - 1))];
+    if (ar->config & 1)
+        return vcs->dataBus;
+
+    if (address == 0x1ffc || address == 0x1ffe)
+        return (uint8_t)vcsArResetEntry;
+    if (address == 0x1ffd || address == 0x1fff)
+        return vcsArResetEntry >> 8;
+
+    const bool startup = address == (vcsArResetEntry & 0x1fff);
+    if (stalled || !(vcs->pins & M6502_SYNC) || (!startup && address != (vcsArLoadEntry & 0x1fff)))
+        return vcs->dataBus;
+
+    // The BIOS reads the requested tape number from RIOT $FA. Emulate the
+    // fast-load handoff directly, without a copy of the Supercharger BIOS.
+    if (!vcsSuperchargerLoad(ar, vcs->cart, vcs->cartSize, startup, startup ? 0 : vcs->ram[0x7a]))
+        return vcs->dataBus;
+    vcs->ram[0] = ar->config;
+    memset(vcs->ram + 1, 0, 0x1d);
+    vcs->ram[0x7e] = (uint8_t)ar->entry;
+    vcs->ram[0x7f] = (uint8_t)(ar->entry >> 8);
+
+    m6502_set_a(&vcs->cpu, 0x9a);
+    m6502_set_x(&vcs->cpu, 0xff);
+    m6502_set_y(&vcs->cpu, 0);
+    m6502_set_s(&vcs->cpu, 0xff);
+    m6502_set_p(&vcs->cpu, M6502_IF | M6502_BF);
+    vcs->timer = 0x0a;
+    vcs->timerDivider = 64;
+    vcs->timerCycles = 31;
+    vcs->timerRunningFast = vcs->timerUnderflow = false;
+
+    memset(vcs->tia + tiaNusiz0, 0, tiaResmp0 + 2 - tiaNusiz0);
+    memset(vcs->delayedGraphics, 0, sizeof(vcs->delayedGraphics));
+    memset(vcs->collisions, 0, sizeof(vcs->collisions));
+    vcs->tia[tiaVblank] = 2;
+    ar->jumpBytes = 2;
+    return 0x4c; // JMP absolute
+}
+
 static void cpu_cycle(Vcs *vcs) {
     // m6502_tick consumes the current bus cycle and presents the next one.
     // Advance the beam before sampling this cycle's data, so a TIA write
@@ -623,12 +684,14 @@ static void cpu_cycle(Vcs *vcs) {
         if (address & 0x1000)
             dpc_select(&vcs->dpc);
     }
-    if (address & 0x1000)
+    if (vcs->mapper == vcsAR)
+        vcsSuperchargerAccess(&vcs->supercharger, address);
+    else if (address & 0x1000)
         cart_hotspot(vcs, address);
     if ((vcs->pins & M6502_RW) != 0) {
         uint8_t data = vcs->dataBus;
         if (address & 0x1000u)
-            data = cart_read(vcs, address);
+            data = vcs->mapper == vcsAR ? supercharger_read(vcs, address) : cart_read(vcs, address);
         else if ((address & 0x0280) == 0x0080)
             data = vcs->ram[address & 0x7f];
         else if ((address & 0x0280) == 0x0280) {
@@ -689,9 +752,14 @@ void vcsReset(Vcs *vcs, const uint8_t *cart4k) {
 }
 
 void vcsResetCart(Vcs *vcs, const uint8_t *rom, VcsMapper mapper) {
+    vcsResetCartImage(vcs, rom, vcsMapperSize(mapper), mapper);
+}
+
+void vcsResetCartImage(Vcs *vcs, const uint8_t *rom, size_t size, VcsMapper mapper) {
     const m6502_desc_t config = {0};
     memset(vcs, 0, sizeof(*vcs));
     vcs->cart = rom;
+    vcs->cartSize = size;
     vcs->mapper = mapper;
     vcs->bank = mappers[mapper].startupBank;
     vcs->cartSegments[0] = 4;
@@ -715,7 +783,8 @@ bool vcsFrame(Vcs *vcs, unsigned joystick) {
     const unsigned before = vcs->frames;
     begin_audio_block(vcs, joystick);
     // Bound the work even if a cartridge fails to drive the vertical signals.
-    for (int cycle = 0; cycle < 2 * cyclesPerNtscFrame && vcs->frames == before; ++cycle)
+    for (int cycle = 0; cycle < 2 * cyclesPerNtscFrame && vcs->frames == before &&
+                        !vcs->supercharger.loadFailed; ++cycle)
         cpu_cycle(vcs);
     return vcs->frames != before;
 }
@@ -723,7 +792,7 @@ bool vcsFrame(Vcs *vcs, unsigned joystick) {
 bool vcsRunCycles(Vcs *vcs, unsigned joystick, unsigned cycles) {
     const unsigned before = vcs->frames;
     begin_audio_block(vcs, joystick);
-    for (unsigned cycle = 0; cycle < cycles; ++cycle)
+    for (unsigned cycle = 0; cycle < cycles && !vcs->supercharger.loadFailed; ++cycle)
         cpu_cycle(vcs);
     return vcs->frames != before;
 }

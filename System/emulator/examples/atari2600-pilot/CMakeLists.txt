@@ -29,7 +29,7 @@ add_custom_command(
 )
 add_custom_target(vcs-audio-check-cart ALL DEPENDS "${audio_cart}")
 
-add_library(vcs-machine STATIC Vcs.c VcsAudio.c)
+add_library(vcs-machine STATIC Vcs.c VcsAudio.c VcsSupercharger.c)
 target_compile_features(vcs-machine PRIVATE c_std_11)
 target_include_directories(vcs-machine PUBLIC "${CHIPS_SOURCE_DIR}")
 

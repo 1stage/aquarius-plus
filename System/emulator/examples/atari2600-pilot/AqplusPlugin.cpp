@@ -67,7 +67,7 @@ struct Core {
         }
         if (currentMapper != vcsUnsupported) {
             const bool pal = vcs.pal;
-            vcsResetCart(&vcs, cartridge.data(), currentMapper);
+            vcsResetCartImage(&vcs, cartridge.data(), vcs.cartSize, currentMapper);
             vcs.pal = pal;
         } else {
             resetJoystickCart(vcs);
@@ -115,7 +115,7 @@ struct Core {
                     picker.dismiss();
                     break;
                 case CartPicker::Result::cartridge:
-                    vcsResetCart(&startingCart, picker.data.data(), picker.mapper);
+                    vcsResetCartImage(&startingCart, picker.data.data(), picker.romSize(), picker.mapper);
                     startupFrames = cartridgeStartupLimit;
                     picker.status = "Starting cartridge...";
                     break;
@@ -147,14 +147,30 @@ struct Core {
         } else {
             updated = vcsFrame(&vcs, joystick);
         }
+        if (vcs.supercharger.loadFailed) {
+            picker.show();
+            showMissingLoad(vcs);
+            if (audio)
+                std::fill_n(audio, size_t{frames} * 2, int16_t{0});
+            return;
+        }
         if (updated)
             phosphor.update(vcs);
         vcsAudioOutput(&vcs.audio, audio, frames);
     }
 
+    void showMissingLoad(const Vcs &machine) {
+        picker.status = "Supercharger load " + std::to_string(machine.supercharger.loadId) + " is missing.";
+    }
+
     void advanceCartridgeStartup() {
         startingCart.consoleSwitches = consoleSwitches;
         const bool frameReady = vcsFrame(&startingCart, 0) && startingCart.renderedLines >= 120;
+        if (startingCart.supercharger.loadFailed) {
+            startupFrames = 0;
+            showMissingLoad(startingCart);
+            return;
+        }
         // Let a likely PAL game settle before showing the first picture.
         const bool probingPal = !startingCart.pal && startingCart.palSignalFrames != 0 &&
                                 startupFrames > cartridgeStartupLimit - palStartupProbe;
@@ -168,7 +184,9 @@ struct Core {
             startupFrames = 0;
             picker.dismiss();
         } else if (--startupFrames == 0) {
-            picker.status = "No usable picture. Try another ROM.";
+            const bool laterPart = startingCart.mapper == vcsAR && startingCart.cartSize == vcsArBlockSize &&
+                                   startingCart.supercharger.loadId != 0;
+            picker.status = laterPart ? "No picture. Try the complete tape." : "No usable picture. Try another ROM.";
         }
     }
 

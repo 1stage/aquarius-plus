@@ -450,6 +450,102 @@ static void test_1k_mirror(void) {
     puts("PASS: native 1 KiB ROM size, reset vector, and four mirrors");
 }
 
+static void make_ar_header(uint8_t *block, unsigned entry, uint8_t config, uint8_t loadId,
+                           const uint8_t *pages, uint8_t pageCount) {
+    uint8_t *header = block + vcsArHeaderOffset;
+    header[0] = (uint8_t)entry;
+    header[1] = (uint8_t)(entry >> 8);
+    header[2] = config;
+    header[3] = pageCount;
+    header[5] = loadId;
+    header[4] = (uint8_t)(0x55 - header[0] - header[1] - config - pageCount - loadId);
+    for (unsigned i = 0; i < pageCount; ++i) {
+        unsigned sum = pages[i];
+        for (unsigned n = 0; n < vcsArPageSize; ++n)
+            sum += block[i * vcsArPageSize + n];
+        header[vcsArPageMapOffset + i] = pages[i];
+        header[vcsArPageChecksumOffset + i] = (uint8_t)(0x55 - sum);
+    }
+}
+
+static void test_supercharger_load(void) {
+    uint8_t image[2 * vcsArBlockSize] = {0};
+    const uint8_t first[] = {
+        0xad, 0x5a, 0xf0, // Latch $5A for a cartridge RAM write.
+        0xea, 0xad, 0x81, 0xf1, 0x85, 0xa0, // Read the written value after five distinct accesses.
+        0xa9, 9, 0x85, 0xfa, 0x4c, 0x00, 0xf8, // Request tape load 9 at the BIOS entry.
+    };
+    const uint8_t second[] = {
+        0xa9, 0x71, 0x85, 0xa1, // The second load runs from the upper window with the BIOS unmapped.
+        0xad, 0x74, 0xf1, 0x85, 0xa2, // Read a page retained from the first load.
+        0x4c, 0x09, 0xf9,
+    };
+    uint8_t *later = image + vcsArBlockSize;
+    memcpy(image, first, sizeof(first));
+    image[vcsArPageSize + 0x74] = 0x33;
+    memcpy(later, second, sizeof(second));
+    make_ar_header(image, 0xf100, 0x06, 0, (const uint8_t[]){4, 6}, 2);
+    make_ar_header(later, 0xf900, 0x18, 9, (const uint8_t[]){5}, 1);
+
+    require(vcsDetectMapper(image, sizeof(image)) == vcsAR && vcsDetectMapper(later, vcsArBlockSize) == vcsAR &&
+            vcsValidSuperchargerImage(image, sizeof(image)), "Recognize single- and multi-load Supercharger tapes.");
+    require(!vcsValidSuperchargerImage(image, sizeof(image) - 1), "Reject a partial tape block.");
+    later[3] ^= 1;
+    require(!vcsValidSuperchargerImage(image, sizeof(image)), "Check page checksums in later blocks.");
+    later[3] ^= 1;
+    make_ar_header(later, 0xf900, 0x18, 9, (const uint8_t[]){7}, 1);
+    require(!vcsValidSuperchargerImage(image, sizeof(image)), "Reject a page with a BIOS bank destination.");
+    make_ar_header(later, 0xf900, 0x18, 9, (const uint8_t[]){5}, 1);
+
+    Vcs vcs;
+    vcsResetCartImage(&vcs, image, sizeof(image), vcsAR);
+    vcsRunCycles(&vcs, 0, 120);
+    require(!vcs.supercharger.loadFailed && vcs.supercharger.loadId == 9 && vcs.ram[0x20] == 0x5a &&
+            vcs.ram[0x21] == 0x71 && vcs.ram[0x22] == 0x33,
+            "Boot load zero, write cartridge RAM, then load the requested part while preserving untouched pages.");
+
+    vcsResetCartImage(&vcs, image, vcsArBlockSize, vcsAR);
+    vcsRunCycles(&vcs, 0, 120);
+    require(vcs.supercharger.loadFailed && vcs.supercharger.loadId == 9 && vcs.ram[0x20] == 0x5a &&
+            vcs.supercharger.ram[vcsArBankSize * 2 + 0x174] == 0x33,
+            "An absent second load stops the machine and leaves the loaded pages intact.");
+
+    vcsResetCartImage(&vcs, later, vcsArBlockSize, vcsAR);
+    vcsRunCycles(&vcs, 0, 120);
+    require(!vcs.supercharger.loadFailed && vcs.supercharger.loadId == 9 && vcs.ram[0x21] == 0x71 &&
+            vcs.ram[0x22] == 0, "A standalone later part starts with clean cartridge RAM.");
+    puts("PASS: Supercharger tape sizes, checksum validation, cold boot, and requested loads");
+}
+
+static void test_supercharger_bus(void) {
+    VcsSupercharger ar = {0};
+    static const uint8_t lower[] = {2, 0, 2, 0, 2, 1, 2, 1};
+    static const uint8_t upper[] = {3, 3, 0, 2, 3, 3, 1, 2};
+    for (unsigned mode = 0; mode < 8; ++mode) {
+        const unsigned config = mode << 2;
+        vcsSuperchargerAccess(&ar, 0x1000 | config);
+        vcsSuperchargerAccess(&ar, 0x1ff8);
+        require(ar.config == config && vcsSuperchargerBank(ar.config, 0x1000) == lower[mode] &&
+                vcsSuperchargerBank(ar.config, 0x1800) == upper[mode], "Supercharger maps both windows.");
+    }
+    vcsSuperchargerAccess(&ar, 0x1006);
+    vcsSuperchargerAccess(&ar, 0x1ff8);
+    vcsSuperchargerAccess(&ar, 0x10a3);
+    for (unsigned i = 0; i < 24; ++i)
+        vcsSuperchargerAccess(&ar, 0x0080);
+    for (unsigned i = 1; i < 4; ++i)
+        vcsSuperchargerAccess(&ar, 0x0080 + i);
+    vcsSuperchargerAccess(&ar, 0x1145);
+    require(ar.ram[0x145] == 0xa3, "A held address does not advance the Supercharger write delay.");
+
+    vcsSuperchargerAccess(&ar, 0x10b4);
+    for (unsigned i = 0; i < 5; ++i)
+        vcsSuperchargerAccess(&ar, 0x0080 + i);
+    vcsSuperchargerAccess(&ar, 0x1146);
+    require(ar.ram[0x146] == 0, "A pending write expires if the fifth access is outside cartridge RAM.");
+    puts("PASS: Supercharger bank configurations, held addresses, and write delay");
+}
+
 static void raster_test(bool motion) {
     uint8_t rom[vcsCartSize] = {0};
     const uint8_t setup[] = {
@@ -693,6 +789,8 @@ int main(void) {
     test_dpc_fetchers();
     test_dpc_random();
     test_dpc_music();
+    test_supercharger_load();
+    test_supercharger_bus();
     test_switches_and_mirror();
     test_1k_mirror();
     test_power_on_timer();

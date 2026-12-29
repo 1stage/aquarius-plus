@@ -2,6 +2,7 @@
 
 #include "chips/m6502.h"
 #include "VcsAudio.h"
+#include "VcsSupercharger.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -13,7 +14,8 @@ enum { vcsColor = 0x08, vcsLeftExpert = 0x40, vcsRightExpert = 0x80 };
 
 typedef enum {
     vcsUnsupported, vcsFlat2K, vcsFlat4K, vcsF8, vcsF6, vcsF4,
-    vcsF8SC, vcsF6SC, vcsF4SC, vcsFA, vcsEF, vcsEFSC, vcsE0, vcsFE, vcsDPC, vcsFlat1K
+    vcsF8SC, vcsF6SC, vcsF4SC, vcsFA, vcsEF, vcsEFSC, vcsE0, vcsFE, vcsDPC, vcsFlat1K,
+    vcsAR
 } VcsMapper;
 
 typedef struct {
@@ -40,12 +42,14 @@ typedef struct {
     m6502_t cpu;
     uint64_t pins;
     const uint8_t *cart;
+    size_t cartSize;
     unsigned bank;
     VcsMapper mapper;
     uint8_t cartRam[256];
     uint8_t cartSegments[3];
     bool feArmed;
     VcsDpc dpc;
+    VcsSupercharger supercharger;
     uint8_t ram[128];
     uint8_t riotPort[4];
     uint8_t tia[64];
@@ -94,6 +98,7 @@ typedef struct {
 
 void vcsReset(Vcs *vcs, const uint8_t *cart4k);
 void vcsResetCart(Vcs *vcs, const uint8_t *rom, VcsMapper mapper);
+void vcsResetCartImage(Vcs *vcs, const uint8_t *rom, size_t size, VcsMapper mapper);
 VcsMapper vcsMapperForSize(size_t size);
 VcsMapper vcsDetectMapper(const uint8_t *rom, size_t size);
 size_t vcsMapperSize(VcsMapper mapper);

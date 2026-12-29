@@ -49,6 +49,7 @@ The packager generates **TIA Audio Check.a26**, **Joystick Ports Check.a26**, **
 | 2 KiB | Repeated twice across the 4 KiB cartridge window | `.a26`, `.bin` |
 | 4 KiB | Flat ROM | `.a26`, `.bin` |
 | 8 KiB | Atari F8 and F8SC, Parker Brothers E0, Activision FE | `.a26`, `.bin`, `.f8`, `.f8sc`, `.e0`, `.fe` |
+| One to seven 8,448-byte tape blocks | Starpath Supercharger (AR) | `.a26`, `.bin`, `.ar` |
 | 10 KiB plus up to 256 trailing bytes | Activision DPC | `.a26`, `.bin`, `.dpc` |
 | 12 KiB | CBS RAM Plus FA | `.a26`, `.bin`, `.fa` |
 | 16 KiB | Atari F6 and F6SC | `.f6`, `.f6sc` |
@@ -68,6 +69,27 @@ The compiled mapper check covered 433 local 8 KiB files. It selected E0 for 24 a
 Original DPC uses two 4 KiB program banks and 2 KiB of display data. The Windows x64 core supports both bank-switch hotspots, all eight data fetchers and their display and flag reads, the cartridge-clocked random generator, and three music-mode counters. Their 20 kHz oscillator advances during WSYNC. The cartridge program can read the mixed amplitude and write it to the TIA. The picker validates the reset vector in bank 1 and ignores up to 256 trailing bytes after the 10 KiB payload, following Stella's size detection. Use `.a26` or `.bin` for size detection, or `.dpc` to select the mapper explicitly. [DPC hardware patent](https://patents.google.com/patent/US4644495A/en) · [Stella cartridge detector](https://github.com/stella-emu/stella/blob/master/src/emucore/CartDetector.cxx)
 
 Run `vcs-hardware-probe.exe` to exercise the DPC banks, fetchers, random sequence, and oscillator without a game ROM. The Windows tests also checked warm and cold resets, return from the picker, and rejection of invalid DPC files. For a gameplay comparison, place your NTSC or PAL copy of *Pitfall II: Lost Caverns* in `roms`, load it, and press **1** for Game Reset. Compare the same ROM in Stella. The score stayed readable and the music continued during movement and jumping in both emulators.
+
+### Starpath Supercharger
+
+Put a binary Supercharger `.a26`, `.bin`, or `.ar` image in `roms` and open it in the Windows Cartridge Selector. Use the complete image for games with multiple tape loads. The built-in fast loader checks each block’s header and page checksums, loads the pages into the three Supercharger RAM banks, and preserves pages that a later block leaves untouched. For each later request, the search starts after the current block and wraps to the beginning of the tape. A warm or cold reset starts the selected image again. If the selector rejects a damaged image, press **Z** to resume the previous cartridge. If a game reports a missing load, select the complete tape.
+
+The Supercharger mapper uses two 2 KiB windows and an address latch for RAM writes. The write delay counts five distinct bus accesses. [Stella Supercharger implementation](https://github.com/stella-emu/stella/blob/master/src/emucore/CartAR.cxx)
+
+#### Supercharger retest
+
+The Windows x64 plug-in and Stella 8.0 pre-release build 8005 ran the same 80 images at their original names and sizes. The set included 49 NTSC and 31 PAL images, with 72 single-block files and eight complete multi-load files. The script sampled video and audio at startup and during joystick and console input. Testing paddle titles covered startup and sampled output.
+
+| Files | Windows result |
+| --- | --- |
+| 73 | Completed the scripted playback check, including 45 NTSC and 28 PAL images. |
+| 4 | Standalone parts 2 and 3 of *Escape from the Mindmaster* needed pages from earlier loads, in both NTSC and PAL. |
+| 2 | Standalone part 3 of *Survival Island* produced a partial picture in NTSC and PAL. The complete images produced a usable picture at this load. |
+| 1 | *Sweat! The Decathlon Game*, part 1 of the prototype, started and later requested load 1. The file contained only load 0, so the selector reported the missing load. |
+
+All 26 blocks across the eight complete images produced video when the loader diagnostic requested their blocks in sequence. Both complete *Dragonstomper* images were silent in Windows during the script. Stella produced audio intermittently in the batch and was silent in three follow-up checks per region.
+
+Run `vcs-hardware-probe.exe` to test all eight bank configurations, the RAM write delay, block validation, and the later-load handoff with synthetic images. The Windows selector checks exercised warm and cold reset, recovery after rejecting an invalid block, and the missing-load message. All 38 E0, FE, and 1 KiB regression files matched the `40b7cd8` build for sampled frames and PCM audio through gameplay inputs and both resets.
 
 ### NTSC and PAL color charts
 

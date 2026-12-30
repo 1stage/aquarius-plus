@@ -78,9 +78,12 @@ void VcsPhosphor::selectCartridge(const uint8_t *rom, size_t size) {
         enabled = crc == 0x70a59647 || crc == 0x3ba0d9bf; // Asteroids, Frogger II.
         break;
     }
-    case 16384:
-        enabled = cartridgeCrc(rom, size) == 0x83900281; // Dark Chambers.
+    case 16384: {
+        const auto crc = cartridgeCrc(rom, size);
+        // Dark Chambers, BurgerTime, and Masters of the Universe.
+        enabled = crc == 0x83900281 || crc == 0xc183fbbc || crc == 0x0603e177;
         break;
+    }
     case 32768:
         enabled = cartridgeCrc(rom, size) == 0x560dac0c; // Princess Rescue.
         break;

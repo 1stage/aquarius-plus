@@ -9,13 +9,14 @@ extern "C" {
 #endif
 
 enum { vcsWidth = 160, vcsNtscHeight = 264, vcsMaxHeight = 312, vcsCartSize = 4096, vcsMaxCartSize = 65536 };
+enum { vcsCartRamSize = 2048 };
 enum { vcsUp = 1, vcsDown = 2, vcsLeft = 4, vcsRight = 8, vcsFire = 16, vcsSelect = 32, vcsConsoleReset = 64 };
 enum { vcsColor = 0x08, vcsLeftExpert = 0x40, vcsRightExpert = 0x80 };
 
 typedef enum {
     vcsUnsupported, vcsFlat2K, vcsFlat4K, vcsF8, vcsF6, vcsF4,
     vcsF8SC, vcsF6SC, vcsF4SC, vcsFA, vcsEF, vcsEFSC, vcsE0, vcsFE, vcsDPC, vcsFlat1K,
-    vcsAR, vcs3F
+    vcsAR, vcs3F, vcsE7
 } VcsMapper;
 
 typedef struct {
@@ -45,8 +46,9 @@ typedef struct {
     size_t cartSize;
     unsigned bank;
     VcsMapper mapper;
-    uint8_t cartRam[256];
+    uint8_t cartRam[vcsCartRamSize];
     uint8_t cartSegments[3];
+    uint8_t e7RamBank;
     bool feArmed;
     VcsDpc dpc;
     VcsSupercharger supercharger;

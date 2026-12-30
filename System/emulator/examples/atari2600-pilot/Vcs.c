@@ -13,7 +13,9 @@ enum {
     objP0 = 1, objP1 = 2, objM0 = 4, objM1 = 8, objBall = 16, objField = 32,
     clocksPerLine = 228, firstPixel = 68, cyclesPerNtscFrame = (228 / 3) * 262,
     e0FirstHotspot = 0x1fe0, f8FirstHotspot = 0x1ff8,
-    tigervisionBankSize = 2048, tigervisionHotspot = 0x003f,
+    cartHalfSize = 2048, tigervisionHotspot = 0x003f,
+    e7FirstHotspot = 0x1fe0, e7RamHotspot = 0x1fe7, e7RamBankHotspot = 0x1fe8,
+    e7LowerRam = e7RamHotspot - e7FirstHotspot, e7LowerRamSize = 1024, e7RamBankSize = 256,
     dpcProgramSize = 8192, dpcDisplaySize = 2048, dpcPayloadSize = dpcProgramSize + dpcDisplaySize,
     dpcMaxTrailerSize = 256, dpcOscillatorHz = 20000,
 };
@@ -23,7 +25,11 @@ static bool dpc_image_size(size_t size) {
 }
 
 static bool tigervision_image_size(size_t size) {
-    return size >= 2 * tigervisionBankSize && size <= vcsMaxCartSize && (size & (size - 1)) == 0;
+    return size >= 2 * cartHalfSize && size <= vcsMaxCartSize && (size & (size - 1)) == 0;
+}
+
+static bool e7_image_size(size_t size) {
+    return size == 4 * cartHalfSize || size == 6 * cartHalfSize || size == 8 * cartHalfSize;
 }
 
 VcsMapper vcsMapperForSize(size_t size) {
@@ -67,6 +73,7 @@ static const CartMapper mappers[] = {
     [vcsFlat1K] = {1, 0, 0, 0},
     [vcsAR]     = {0},
     [vcs3F]     = {0},
+    [vcsE7]     = {0},
 };
 
 static unsigned rom_window_size(VcsMapper mapper) {
@@ -79,7 +86,9 @@ size_t vcsMapperSize(VcsMapper mapper) {
     if (mapper == vcsAR)
         return vcsArBlockSize;
     if (mapper == vcs3F)
-        return 4 * tigervisionBankSize;
+        return 4 * cartHalfSize;
+    if (mapper == vcsE7)
+        return 8 * cartHalfSize;
     if (mapper == vcsDPC)
         return dpcPayloadSize;
     return mappers[mapper].banks * rom_window_size(mapper);
@@ -90,6 +99,8 @@ bool vcsMapperAcceptsSize(VcsMapper mapper, size_t size) {
         return vcsSuperchargerSize(size);
     if (mapper == vcs3F)
         return tigervision_image_size(size);
+    if (mapper == vcsE7)
+        return e7_image_size(size);
     if (mapper == vcsDPC)
         return dpc_image_size(size);
     return mapper != vcsUnsupported && size == vcsMapperSize(mapper);
@@ -105,10 +116,10 @@ static bool uses_tigervision_banks(const uint8_t *rom, size_t size) {
 
     // The fixed window can select different banks without switching away from
     // its own instructions. Require two distinct immediate bank selections.
-    const uint8_t *fixed = rom + size - tigervisionBankSize;
-    const unsigned bankCount = (unsigned)(size / tigervisionBankSize);
+    const uint8_t *fixed = rom + size - cartHalfSize;
+    const unsigned bankCount = (unsigned)(size / cartHalfSize);
     unsigned firstBank = bankCount;
-    for (unsigned i = 0; i + 3 < tigervisionBankSize - 6; ++i) {
+    for (unsigned i = 0; i + 3 < cartHalfSize - 6; ++i) {
         if (fixed[i] != 0xa9 || fixed[i + 2] != 0x85 || fixed[i + 3] != tigervisionHotspot)
             continue; // LDA #bank followed by STA $3F.
         const unsigned bank = fixed[i + 1];
@@ -123,6 +134,32 @@ static bool uses_tigervision_banks(const uint8_t *rom, size_t size) {
 
 static bool absolute_hotspot_access(uint8_t opcode) {
     return opcode == 0x8d || opcode == 0xad || opcode == 0x0c; // STA, LDA, NOP absolute
+}
+
+static bool uses_e7_rom_banks(const uint8_t *rom, size_t size) {
+    // Require a reset into the fixed ROM and several distinct bank accesses
+    // from there. E0 shares these addresses and is checked separately.
+    const unsigned fixedSize = cartHalfSize - 2 * e7RamBankSize;
+    if ((rom_word(rom + size - 4) & 0x1fff) < 0x2000 - fixedSize)
+        return false;
+    const uint8_t *fixed = rom + size - fixedSize;
+    const unsigned first = size == 4 * cartHalfSize ? e7FirstHotspot + 4 : e7FirstHotspot;
+    unsigned banks = 0;
+    unsigned distinct = 0;
+    for (unsigned i = 0; i + 2 < fixedSize - 6; ++i) {
+        if (!absolute_hotspot_access(fixed[i]) && fixed[i] != 0x2c) // BIT absolute
+            continue;
+        const unsigned address = rom_word(fixed + i + 1) & 0x1fff;
+        if (address < first || address >= e7RamHotspot)
+            continue;
+        const unsigned bit = 1u << (address - e7FirstHotspot);
+        if (banks & bit)
+            continue;
+        banks |= bit;
+        if (++distinct == 3)
+            return true;
+    }
+    return false;
 }
 
 static bool uses_e0_hotspots(const uint8_t *rom) {
@@ -202,6 +239,8 @@ VcsMapper vcsDetectMapper(const uint8_t *rom, size_t size) {
         return vcsE0;
     if (size > vcsCartSize && tigervision_image_size(size) && uses_tigervision_banks(rom, size))
         return vcs3F;
+    if (e7_image_size(size) && uses_e7_rom_banks(rom, size))
+        return vcsE7;
     if (plain != vcsF8 && plain != vcsF6 && plain != vcsF4)
         return plain;
     // The Superchip's two RAM ports cover the first 256 bytes of each bank.
@@ -226,7 +265,7 @@ bool vcsValidCartImage(const uint8_t *rom, size_t size, VcsMapper mapper) {
         return false;
     if (mapper == vcsAR)
         return vcsValidSuperchargerImage(rom, size);
-    if (mapper == vcs3F)
+    if (mapper == vcs3F || mapper == vcsE7)
         return (rom_word(rom + size - 4) & 0x1000) != 0;
     const unsigned vector = mappers[mapper].startupBank * vcsCartSize + rom_window_size(mapper) - 4;
     const unsigned pc = rom_word(rom + vector);
@@ -326,6 +365,28 @@ static void dpc_write(VcsDpc *dpc, unsigned offset, uint8_t data) {
 }
 
 static void cart_hotspot(Vcs *vcs, unsigned address) {
+    if (vcs->mapper == vcsE7) {
+        if (address >= e7RamBankHotspot && address < e7RamBankHotspot + 4) {
+            vcs->e7RamBank = (uint8_t)(address - e7RamBankHotspot);
+        } else if (address == e7RamHotspot) {
+            vcs->bank = e7LowerRam;
+        } else if (address >= e7FirstHotspot && address < e7RamHotspot) {
+            const unsigned bank = address - e7FirstHotspot;
+            switch (vcs->cartSize / cartHalfSize) {
+                case 4:
+                    if (bank >= 4)
+                        vcs->bank = bank - 4;
+                    break;
+                case 6:
+                    vcs->bank = bank < 2 ? bank : bank - 2;
+                    break;
+                case 8:
+                    vcs->bank = bank;
+                    break;
+            }
+        }
+        return;
+    }
     if (vcs->mapper == vcsE0) {
         if (address >= e0FirstHotspot && address < f8FirstHotspot)
             vcs->cartSegments[(address - e0FirstHotspot) >> 3] = address & 7;
@@ -336,12 +397,30 @@ static void cart_hotspot(Vcs *vcs, unsigned address) {
         vcs->bank = address - mapper->hotspot;
 }
 
-static uint8_t cart_read(Vcs *vcs, unsigned address) {
-    if (vcs->mapper == vcs3F) {
-        const size_t bankOffset = (address & tigervisionBankSize)
-            ? vcs->cartSize - tigervisionBankSize : vcs->bank * tigervisionBankSize;
-        return vcs->cart[bankOffset + (address & (tigervisionBankSize - 1))];
+typedef struct {
+    uint8_t *cell;
+    bool writable;
+} CartRamPort;
+
+static CartRamPort cart_ram_port(Vcs *vcs, unsigned offset) {
+    if (vcs->mapper == vcsE7) {
+        if (offset >= cartHalfSize && offset < cartHalfSize + 2 * e7RamBankSize) {
+            const unsigned base = e7LowerRamSize + vcs->e7RamBank * e7RamBankSize;
+            return (CartRamPort){vcs->cartRam + base + (offset & (e7RamBankSize - 1)), !(offset & e7RamBankSize)};
+        }
+        if (offset < cartHalfSize && vcs->bank == e7LowerRam)
+            return (CartRamPort){vcs->cartRam + (offset & (e7LowerRamSize - 1)), offset < e7LowerRamSize};
+        return (CartRamPort){0};
     }
+    const unsigned size = mappers[vcs->mapper].ramSize;
+    if (offset < 2 * size) {
+        const bool writable = offset < size;
+        return (CartRamPort){vcs->cartRam + (writable ? offset : offset - size), writable};
+    }
+    return (CartRamPort){0};
+}
+
+static uint8_t cart_read(Vcs *vcs, unsigned address) {
     const unsigned offset = address & (rom_window_size(vcs->mapper) - 1);
     if (vcs->mapper == vcsDPC && offset < 0x40)
         return dpc_read(vcs, offset);
@@ -350,15 +429,19 @@ static uint8_t cart_read(Vcs *vcs, unsigned address) {
         const unsigned bank = segment == 3 ? 7 : vcs->cartSegments[segment];
         return vcs->cart[bank * 1024 + (offset & 0x3ff)];
     }
-    const unsigned ramSize = mappers[vcs->mapper].ramSize;
-    if (offset < ramSize) {
+    const CartRamPort port = cart_ram_port(vcs, offset);
+    if (port.cell) {
         // A read from the write port leaves the data bus undriven but writes
         // the value already on the bus into the selected RAM byte.
-        vcs->cartRam[offset] = vcs->dataBus;
-        return vcs->dataBus;
+        if (port.writable)
+            *port.cell = vcs->dataBus;
+        return *port.cell;
     }
-    if (offset < 2 * ramSize)
-        return vcs->cartRam[offset - ramSize];
+    if (vcs->mapper == vcs3F || vcs->mapper == vcsE7) {
+        const size_t bankOffset = (address & cartHalfSize)
+            ? vcs->cartSize - cartHalfSize : vcs->bank * cartHalfSize;
+        return vcs->cart[bankOffset + (address & (cartHalfSize - 1))];
+    }
     return vcs->cart[vcs->bank * vcsCartSize + offset];
 }
 
@@ -627,14 +710,17 @@ static void tick_riot(Vcs *vcs) {
 static void write_bus(Vcs *vcs, unsigned address, uint8_t data) {
     if (address & 0x1000) {
         const unsigned offset = address & 0xfff;
-        if (vcs->mapper == vcsDPC && offset >= 0x40 && offset < 0x80)
+        if (vcs->mapper == vcsDPC && offset >= 0x40 && offset < 0x80) {
             dpc_write(&vcs->dpc, offset, data);
-        else if (offset < mappers[vcs->mapper].ramSize)
-            vcs->cartRam[offset] = data;
+        } else {
+            const CartRamPort port = cart_ram_port(vcs, offset);
+            if (port.writable)
+                *port.cell = data;
+        }
         return;
     }
     if (vcs->mapper == vcs3F && address <= tigervisionHotspot) {
-        const unsigned bankCount = (unsigned)(vcs->cartSize / tigervisionBankSize);
+        const unsigned bankCount = (unsigned)(vcs->cartSize / cartHalfSize);
         // The cartridge sees the write too. The TIA still handles its register.
         vcs->bank = data & (bankCount - 1);
     }

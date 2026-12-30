@@ -502,6 +502,76 @@ static void test_tigervision_banks(unsigned bankCount) {
     printf("PASS: %u KiB Tigervision 3F detection, fixed window, TIA writes, and bank selection\n", (unsigned)(size / 1024));
 }
 
+static void test_e7_banks(unsigned bankCount, const uint8_t expected[7]) {
+    enum { bankSize = 2048, markerOffset = 0x700, markerBase = 0x60 };
+    uint8_t rom[8 * bankSize] = {0};
+    const size_t size = bankCount * bankSize;
+    uint8_t *fixed = rom + size - bankSize;
+    uint8_t *program = fixed + 0x200;
+    for (unsigned bank = 0; bank < bankCount; ++bank)
+        rom[bank * bankSize + markerOffset] = (uint8_t)(markerBase + bank);
+
+    read_into(&program, 0xf700, 0x80);
+    write_value(&program, 0xffe5, 0); // Writes switch ROM banks just like reads.
+    read_into(&program, 0xf700, 0x88);
+    for (unsigned hotspot = 0; hotspot < 7; ++hotspot) {
+        read_into(&program, 0xffe0 + hotspot, 0xb7);
+        read_into(&program, 0xf700, (uint8_t)(0x81 + hotspot));
+    }
+
+    read_into(&program, 0xffe7, 0xb7); // Select 1 KiB RAM in the lower window.
+    write_value(&program, 0xf012, 0x5a);
+    read_into(&program, 0xf412, 0x90);
+    write_value(&program, 0xf412, 0xee); // Read ports ignore writes.
+    read_into(&program, 0xf412, 0x91);
+    read_into(&program, 0xf013, 0x92); // The operand's high byte was last on the bus.
+    read_into(&program, 0xf413, 0x93);
+
+    for (unsigned bank = 0; bank < 4; ++bank) {
+        read_into(&program, 0xffe8 + bank, 0xb7);
+        write_value(&program, 0xf8ff, (uint8_t)(0x30 + bank));
+    }
+    for (unsigned bank = 0; bank < 4; ++bank) {
+        write_value(&program, 0xffe8 + bank, 0);
+        write_value(&program, 0xf9ff, 0xee);
+        read_into(&program, 0xf9ff, (uint8_t)(0x98 + bank));
+    }
+    read_into(&program, 0xf862, 0x9c);
+    read_into(&program, 0xf962, 0x9d);
+    read_into(&program, 0xffe4, 0xb7); // Switch the lower window back to ROM.
+    read_into(&program, 0xf9ff, 0x9e);
+    read_into(&program, 0xffe7, 0xb7);
+    read_into(&program, 0xf412, 0x9f);
+    read_into(&program, 0xff00, 0xa0);
+
+    const unsigned end = 0xf800 + (unsigned)(program - fixed);
+    program[0] = 0x4c;
+    program[1] = (uint8_t)end;
+    program[2] = (uint8_t)(end >> 8);
+    rom[size - 4] = 0x00;
+    rom[size - 3] = 0xfa;
+
+    require(vcsDetectMapper(rom, size) == vcsE7 && vcsValidCartImage(rom, size, vcsE7),
+            "Detect E7 with the reset vector in the fixed ROM.");
+    require(!vcsValidCartImage(rom, size - 1, vcsE7), "Reject a truncated E7 image.");
+    Vcs vcs;
+    vcsResetCartImage(&vcs, rom, size, vcsE7);
+    vcsRunCycles(&vcs, 0, 800);
+    require(vcs.ram[0] == markerBase && vcs.ram[8] == markerBase + expected[5],
+            "E7 starts with lower ROM bank zero and responds to writes to the bank hotspot.");
+    for (unsigned hotspot = 0; hotspot < 7; ++hotspot)
+        require(vcs.ram[1 + hotspot] == markerBase + expected[hotspot],
+                "Each E7 address selects the correct ROM bank for the image size.");
+    require(vcs.ram[0x10] == 0x5a && vcs.ram[0x11] == 0x5a && vcs.ram[0x12] == 0xf0 && vcs.ram[0x13] == 0xf0,
+            "E7 lower RAM honors the separate read and write ports and the open bus.");
+    for (unsigned bank = 0; bank < 4; ++bank)
+        require(vcs.ram[0x18 + bank] == 0x30 + bank, "Each bank of E7 upper RAM retains its own data.");
+    require(vcs.ram[0x1c] == 0xf8 && vcs.ram[0x1d] == 0xf8, "E7 upper write-port reads store open bus data.");
+    require(vcs.ram[0x1e] == 0x33 && vcs.ram[0x1f] == 0x5a && vcs.ram[0x20] == markerBase + bankCount - 1,
+            "E7 keeps both RAM regions and the fixed ROM intact when the lower window switches.");
+    printf("PASS: %u KiB E7 banking, fixed ROM, and both RAM windows\n", (unsigned)(size / 1024));
+}
+
 static void make_ar_header(uint8_t *block, unsigned entry, uint8_t config, uint8_t loadId,
                            const uint8_t *pages, uint8_t pageCount) {
     uint8_t *header = block + vcsArHeaderOffset;
@@ -840,6 +910,9 @@ int main(void) {
     test_fe_detection();
     test_tigervision_banks(4);
     test_tigervision_banks(32);
+    test_e7_banks(4, (const uint8_t[]){1, 1, 1, 1, 0, 1, 2});
+    test_e7_banks(6, (const uint8_t[]){0, 1, 0, 1, 2, 3, 4});
+    test_e7_banks(8, (const uint8_t[]){0, 1, 2, 3, 4, 5, 6});
     test_dpc_fetchers();
     test_dpc_random();
     test_dpc_music();

@@ -49,6 +49,7 @@ The packager generates **TIA Audio Check.a26**, **Joystick Ports Check.a26**, **
 | 2 KiB | Repeated twice across the 4 KiB cartridge window | `.a26`, `.bin` |
 | 4 KiB | Flat ROM | `.a26`, `.bin` |
 | 8 KiB | Atari F8 and F8SC, Parker Brothers E0, Activision FE | `.a26`, `.bin`, `.f8`, `.f8sc`, `.e0`, `.fe` |
+| 8, 12, or 16 KiB | M Network E7 | `.a26`, `.bin`, `.e7` |
 | 4, 8, 16, 32, or 64 KiB | Tigervision 3F | `.3f`, or `.a26` and `.bin` with automatic detection from 8 KiB |
 | One to seven 8,448-byte tape blocks | Starpath Supercharger (AR) | `.a26`, `.bin`, `.ar` |
 | 10 KiB plus up to 256 trailing bytes | Activision DPC | `.a26`, `.bin`, `.dpc` |
@@ -87,6 +88,27 @@ The Windows x64 plug-in and Stella 8.0 pre-release build 8005 ran the same image
 Three *Polaris* variants that already opened also passed with 3F banking. All 14 images produced matching video and audio samples between automatic detection and explicit `.3f` selection through warm and cold resets. The other 2,020 files in the local sweep kept their previous mapper. Another 43 playback regression checks covered E0, FE, 1 KiB, DPC, and Supercharger images and matched the prior build through both resets.
 
 Run `vcs-hardware-probe.exe` for synthetic 8 KiB and 64 KiB tests of the fixed window, reset vector, and lower-bank selection.
+
+### M Network E7
+
+The Cartridge Selector detects E7 from a reset into the fixed ROM and at least three distinct ROM bank accesses in that window. Use `.e7` to select E7 explicitly for an image with a different access pattern. Supported sizes are 8, 12, and 16 KiB.
+
+The lower 2 KiB window can select ROM or 1 KiB of RAM. The lower RAM writes at `$1000–$13FF` and reads at `$1400–$17FF`. The upper window exposes one of four 256-byte RAM banks at a time, with writes at `$1800–$18FF` and reads at `$1900–$19FF`. The last ROM bank supplies `$1A00–$1FFF`, including the reset vector. [Stella E7 mapper](https://github.com/stella-emu/stella/blob/master/src/emucore/CartE7.hxx)
+
+#### E7 retest
+
+The Windows x64 plug-in and Stella 8.0 pre-release build 8005 ran the four NTSC images at their original filenames and sizes. All four had been rejected by the `10e6438` Windows build. They booted in the retest and produced changing video and audio during 12 scripted phases covering startup, joystick input, Game Reset, and Game Select.
+
+| Image | Size | Right difficulty | Phases with video changes | Phases with audio |
+| --- | ---: | --- | ---: | ---: |
+| *Bump ’n’ Jump*, original M Network dump | 8 KiB | B | 10 | 12 |
+| `Bump n jump.bin` | 16 KiB | B | 10 | 12 |
+| `Burgertime.bin` | 16 KiB | B | 10 | 12 |
+| *Masters of the Universe – The Power of He-Man* | 16 KiB | A | 9 | 5 |
+
+For *Masters of the Universe*, use **3** to set Right Difficulty to **A**. The game uses **B** to pause the action. The core selects phosphor blending for the tested *BurgerTime* and *Masters of the Universe* images. [M Network manual](https://www.atariage.com/manual_html_page.php?SoftwareLabelID=288) · [Stella cartridge presets](https://github.com/stella-emu/stella/blob/master/src/emucore/DefProps.hxx)
+
+Automatic selection and the `.e7` suffix produced the same sampled video and audio through warm and cold resets. The other 2,030 files retained their previous mapper selection. Playback samples from 70 earlier Superchip and CBS RAM Plus files matched the previous build through both resets. Run `vcs-hardware-probe.exe` to check all three E7 sizes, the ROM switches, and both RAM regions with synthetic images.
 
 ### Classic Activision DPC
 

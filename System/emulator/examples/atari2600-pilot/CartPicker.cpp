@@ -33,6 +33,7 @@ VcsMapper explicitMapper(std::string_view suffix) {
     if (suffix == ".ef") return vcsEF;
     if (suffix == ".efsc" || suffix == ".efs") return vcsEFSC;
     if (suffix == ".e0") return vcsE0;
+    if (suffix == ".e7") return vcsE7;
     if (suffix == ".fe") return vcsFE;
     if (suffix == ".dpc") return vcsDPC;
     if (suffix == ".ar") return vcsAR;

@@ -15,7 +15,7 @@ enum { vcsColor = 0x08, vcsLeftExpert = 0x40, vcsRightExpert = 0x80 };
 typedef enum {
     vcsUnsupported, vcsFlat2K, vcsFlat4K, vcsF8, vcsF6, vcsF4,
     vcsF8SC, vcsF6SC, vcsF4SC, vcsFA, vcsEF, vcsEFSC, vcsE0, vcsFE, vcsDPC, vcsFlat1K,
-    vcsAR
+    vcsAR, vcs3F
 } VcsMapper;
 
 typedef struct {
@@ -103,6 +103,7 @@ VcsMapper vcsMapperForSize(size_t size);
 VcsMapper vcsDetectMapper(const uint8_t *rom, size_t size);
 size_t vcsMapperSize(VcsMapper mapper);
 bool vcsMapperAcceptsSize(VcsMapper mapper, size_t size);
+bool vcsValidCartImage(const uint8_t *rom, size_t size, VcsMapper mapper);
 bool vcsValidResetVector(const uint8_t *rom, VcsMapper mapper);
 bool vcsFrame(Vcs *vcs, unsigned joystick);
 bool vcsRunCycles(Vcs *vcs, unsigned joystick, unsigned cycles);

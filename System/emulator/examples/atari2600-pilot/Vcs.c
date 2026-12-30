@@ -13,12 +13,17 @@ enum {
     objP0 = 1, objP1 = 2, objM0 = 4, objM1 = 8, objBall = 16, objField = 32,
     clocksPerLine = 228, firstPixel = 68, cyclesPerNtscFrame = (228 / 3) * 262,
     e0FirstHotspot = 0x1fe0, f8FirstHotspot = 0x1ff8,
+    tigervisionBankSize = 2048, tigervisionHotspot = 0x003f,
     dpcProgramSize = 8192, dpcDisplaySize = 2048, dpcPayloadSize = dpcProgramSize + dpcDisplaySize,
     dpcMaxTrailerSize = 256, dpcOscillatorHz = 20000,
 };
 
 static bool dpc_image_size(size_t size) {
     return size >= dpcPayloadSize && size <= dpcPayloadSize + dpcMaxTrailerSize;
+}
+
+static bool tigervision_image_size(size_t size) {
+    return size >= 2 * tigervisionBankSize && size <= vcsMaxCartSize && (size & (size - 1)) == 0;
 }
 
 VcsMapper vcsMapperForSize(size_t size) {
@@ -61,6 +66,7 @@ static const CartMapper mappers[] = {
     [vcsDPC]    = {2, 1, 0x1ff8, 0},
     [vcsFlat1K] = {1, 0, 0, 0},
     [vcsAR]     = {0},
+    [vcs3F]     = {0},
 };
 
 static unsigned rom_window_size(VcsMapper mapper) {
@@ -72,6 +78,8 @@ static unsigned rom_window_size(VcsMapper mapper) {
 size_t vcsMapperSize(VcsMapper mapper) {
     if (mapper == vcsAR)
         return vcsArBlockSize;
+    if (mapper == vcs3F)
+        return 4 * tigervisionBankSize;
     if (mapper == vcsDPC)
         return dpcPayloadSize;
     return mappers[mapper].banks * rom_window_size(mapper);
@@ -80,6 +88,8 @@ size_t vcsMapperSize(VcsMapper mapper) {
 bool vcsMapperAcceptsSize(VcsMapper mapper, size_t size) {
     if (mapper == vcsAR)
         return vcsSuperchargerSize(size);
+    if (mapper == vcs3F)
+        return tigervision_image_size(size);
     if (mapper == vcsDPC)
         return dpc_image_size(size);
     return mapper != vcsUnsupported && size == vcsMapperSize(mapper);
@@ -87,6 +97,28 @@ bool vcsMapperAcceptsSize(VcsMapper mapper, size_t size) {
 
 static unsigned rom_word(const uint8_t *bytes) {
     return bytes[0] | ((unsigned)bytes[1] << 8);
+}
+
+static bool uses_tigervision_banks(const uint8_t *rom, size_t size) {
+    if (!(rom_word(rom + size - 4) & 0x1000))
+        return false;
+
+    // The fixed window can select different banks without switching away from
+    // its own instructions. Require two distinct immediate bank selections.
+    const uint8_t *fixed = rom + size - tigervisionBankSize;
+    const unsigned bankCount = (unsigned)(size / tigervisionBankSize);
+    unsigned firstBank = bankCount;
+    for (unsigned i = 0; i + 3 < tigervisionBankSize - 6; ++i) {
+        if (fixed[i] != 0xa9 || fixed[i + 2] != 0x85 || fixed[i + 3] != tigervisionHotspot)
+            continue; // LDA #bank followed by STA $3F.
+        const unsigned bank = fixed[i + 1];
+        if (bank >= bankCount)
+            continue;
+        if (firstBank != bankCount && firstBank != bank)
+            return true;
+        firstBank = bank;
+    }
+    return false;
 }
 
 static bool absolute_hotspot_access(uint8_t opcode) {
@@ -163,14 +195,15 @@ VcsMapper vcsDetectMapper(const uint8_t *rom, size_t size) {
             return vcsEF;
         if (!memcmp(signature, "EFSC", 4))
             return vcsEFSC;
-        return vcsUnsupported;
     }
     const VcsMapper plain = vcsMapperForSize(size);
-    if (plain != vcsF8 && plain != vcsF6 && plain != vcsF4)
-        return plain;
     // E0 code can have empty padding where the Superchip RAM ports would be.
     if (plain == vcsF8 && uses_e0_hotspots(rom))
         return vcsE0;
+    if (size > vcsCartSize && tigervision_image_size(size) && uses_tigervision_banks(rom, size))
+        return vcs3F;
+    if (plain != vcsF8 && plain != vcsF6 && plain != vcsF4)
+        return plain;
     // The Superchip's two RAM ports cover the first 256 bytes of each bank.
     // Common dumps repeat the first 128 bytes in the second port's space.
     for (size_t bank = 0; bank < size; bank += vcsCartSize) {
@@ -185,10 +218,16 @@ VcsMapper vcsDetectMapper(const uint8_t *rom, size_t size) {
 }
 
 bool vcsValidResetVector(const uint8_t *rom, VcsMapper mapper) {
-    if (mapper == vcsUnsupported)
+    return vcsValidCartImage(rom, vcsMapperSize(mapper), mapper);
+}
+
+bool vcsValidCartImage(const uint8_t *rom, size_t size, VcsMapper mapper) {
+    if (!vcsMapperAcceptsSize(mapper, size))
         return false;
     if (mapper == vcsAR)
-        return vcsValidSuperchargerImage(rom, vcsArBlockSize);
+        return vcsValidSuperchargerImage(rom, size);
+    if (mapper == vcs3F)
+        return (rom_word(rom + size - 4) & 0x1000) != 0;
     const unsigned vector = mappers[mapper].startupBank * vcsCartSize + rom_window_size(mapper) - 4;
     const unsigned pc = rom_word(rom + vector);
     return (pc & 0x1000) != 0 && (mapper != vcsDPC || (pc & 0xfff) >= 0x40);
@@ -298,6 +337,11 @@ static void cart_hotspot(Vcs *vcs, unsigned address) {
 }
 
 static uint8_t cart_read(Vcs *vcs, unsigned address) {
+    if (vcs->mapper == vcs3F) {
+        const size_t bankOffset = (address & tigervisionBankSize)
+            ? vcs->cartSize - tigervisionBankSize : vcs->bank * tigervisionBankSize;
+        return vcs->cart[bankOffset + (address & (tigervisionBankSize - 1))];
+    }
     const unsigned offset = address & (rom_window_size(vcs->mapper) - 1);
     if (vcs->mapper == vcsDPC && offset < 0x40)
         return dpc_read(vcs, offset);
@@ -588,6 +632,11 @@ static void write_bus(Vcs *vcs, unsigned address, uint8_t data) {
         else if (offset < mappers[vcs->mapper].ramSize)
             vcs->cartRam[offset] = data;
         return;
+    }
+    if (vcs->mapper == vcs3F && address <= tigervisionHotspot) {
+        const unsigned bankCount = (unsigned)(vcs->cartSize / tigervisionBankSize);
+        // The cartridge sees the write too. The TIA still handles its register.
+        vcs->bank = data & (bankCount - 1);
     }
     if ((address & 0x0280) == 0x0080)
         vcs->ram[address & 0x7f] = data;

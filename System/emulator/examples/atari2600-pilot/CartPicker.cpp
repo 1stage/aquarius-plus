@@ -36,6 +36,7 @@ VcsMapper explicitMapper(std::string_view suffix) {
     if (suffix == ".fe") return vcsFE;
     if (suffix == ".dpc") return vcsDPC;
     if (suffix == ".ar") return vcsAR;
+    if (suffix == ".3f") return vcs3F;
     return vcsUnsupported;
 }
 
@@ -254,12 +255,8 @@ CartPicker::Result CartPicker::readCart() {
         status = "Unsupported cartridge size or mapper.";
     else if (!vcsMapperAcceptsSize(mapper, received))
         status = "File size does not match the mapper.";
-    else if (mapper == vcsAR) {
-        if (vcsValidSuperchargerImage(data.data(), received))
-            return Result::cartridge;
-        status = "Invalid Supercharger tape image.";
-    } else if (!vcsValidResetVector(data.data(), mapper))
-        status = "Invalid cartridge reset vector.";
+    else if (!vcsValidCartImage(data.data(), received, mapper))
+        status = mapper == vcsAR ? "Invalid Supercharger tape image." : "Invalid cartridge reset vector.";
     else
         return Result::cartridge;
     return Result::pending;

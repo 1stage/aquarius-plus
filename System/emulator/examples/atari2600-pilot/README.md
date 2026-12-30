@@ -49,6 +49,7 @@ The packager generates **TIA Audio Check.a26**, **Joystick Ports Check.a26**, **
 | 2 KiB | Repeated twice across the 4 KiB cartridge window | `.a26`, `.bin` |
 | 4 KiB | Flat ROM | `.a26`, `.bin` |
 | 8 KiB | Atari F8 and F8SC, Parker Brothers E0, Activision FE | `.a26`, `.bin`, `.f8`, `.f8sc`, `.e0`, `.fe` |
+| 4, 8, 16, 32, or 64 KiB | Tigervision 3F | `.3f`, or `.a26` and `.bin` with automatic detection from 8 KiB |
 | One to seven 8,448-byte tape blocks | Starpath Supercharger (AR) | `.a26`, `.bin`, `.ar` |
 | 10 KiB plus up to 256 trailing bytes | Activision DPC | `.a26`, `.bin`, `.dpc` |
 | 12 KiB | CBS RAM Plus FA | `.a26`, `.bin`, `.fa` |
@@ -63,6 +64,29 @@ The picker uses the size and contents of a raw `.a26` or `.bin` file to select a
 The headless Windows x64 retest opened all 38 previously rejected files through the Cartridge Selector at their original names and sizes. It selected E0 automatically for 22 files and FE for 10, and loaded six 1 KiB images directly. Sampled video frames and PCM audio blocks matched the `e91d646` baseline through scripted controls and warm and cold resets. The baseline used explicit mapper suffixes for E0 and FE and a 2 KiB mirror of each 1 KiB image.
 
 The compiled mapper check covered 433 local 8 KiB files. It selected E0 for 24 and FE for 10. The other 399 selected the same mapper as the baseline. Playback also matched for the two additional E0 images and all 12 F8SC images. Run `vcs-hardware-probe.exe` to verify E0 detection across its switching windows, FE mirrored calls and F8 precedence, and the reset vector and four mirrors of a native 1 KiB image.
+
+### Tigervision 3F
+
+Open a Tigervision image from `roms` in the Cartridge Selector. Automatic detection looks for two different bank numbers loaded with `LDA #bank` and written to `$3F` from the fixed upper 2 KiB window. Use `.3f` to select the mapper explicitly for an image that uses another instruction sequence.
+
+The upper window always holds the last bank and supplies the reset vector. Writes to `$0000` through `$003F` select the lower bank and still reach the TIA. [Stella Tigervision mapper](https://github.com/stella-emu/stella/blob/master/src/emucore/Cart3F.hxx)
+
+#### Tigervision retest
+
+The Windows x64 plug-in and Stella 8.0 pre-release build 8005 ran the same images at their original filenames and sizes. All 11 files rejected by the `d2cdee9` Windows build opened and produced changing video and audio in the scripted retest. The script sampled startup and short sequences of joystick and console inputs.
+
+| Previously rejected title | NTSC | PAL |
+| --- | ---: | ---: |
+| *Espial* | 1 | 1 |
+| *Miner 2049er* | 3 | 1 |
+| *Miner 2049er Volume II* | 1 | 1 |
+| *River Patrol* | 1 | 0 |
+| *Springer* | 1 | 1 |
+| **Total** | **7** | **4** |
+
+Three *Polaris* variants that already opened also passed with 3F banking. All 14 images produced matching video and audio samples between automatic detection and explicit `.3f` selection through warm and cold resets. The other 2,020 files in the local sweep kept their previous mapper. Another 43 playback regression checks covered E0, FE, 1 KiB, DPC, and Supercharger images and matched the prior build through both resets.
+
+Run `vcs-hardware-probe.exe` for synthetic 8 KiB and 64 KiB tests of the fixed window, reset vector, and lower-bank selection.
 
 ### Classic Activision DPC
 

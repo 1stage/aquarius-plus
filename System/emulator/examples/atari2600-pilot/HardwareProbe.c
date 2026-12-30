@@ -450,6 +450,58 @@ static void test_1k_mirror(void) {
     puts("PASS: native 1 KiB ROM size, reset vector, and four mirrors");
 }
 
+static void test_tigervision_banks(unsigned bankCount) {
+    enum { bankSize = 2048, markerOffset = 0x600, markerBase = 0xa0 };
+    uint8_t rom[vcsMaxCartSize] = {0};
+    const size_t size = bankCount * bankSize;
+    uint8_t *fixed = rom + size - bankSize;
+    uint8_t *program = fixed;
+    for (unsigned bank = 0; bank < bankCount; ++bank)
+        rom[bank * bankSize + markerOffset] = (uint8_t)(markerBase + bank);
+
+    read_into(&program, 0xf600, 0x80);
+    for (unsigned bank = 0; bank < bankCount; ++bank) {
+        const uint8_t select[] = {0xa9, (uint8_t)bank, 0x85, 0x3f};
+        memcpy(program, select, sizeof(select));
+        program += sizeof(select);
+        read_into(&program, 0xf600, (uint8_t)(0x81 + bank));
+    }
+    read_into(&program, 0xfe00, 0xc0);
+    write_value(&program, 0x0009, 0x42); // COLUBK also selects bank 2.
+    read_into(&program, 0xf600, 0xc1);
+    write_value(&program, 0x007f, 0x00); // A TIA mirror outside the decoded range.
+    read_into(&program, 0xf600, 0xc2);
+    write_value(&program, 0xf03f, 0x00); // A cartridge write is outside the decoded range too.
+    read_into(&program, 0xf600, 0xc3);
+    read_into(&program, 0x003f, 0xc4); // The hotspot does not respond to a read.
+    read_into(&program, 0xf600, 0xc5);
+    write_value(&program, 0x003f, 0xff);
+    read_into(&program, 0xf600, 0xc6);
+    const unsigned end = 0xf800 + (unsigned)(program - fixed);
+    program[0] = 0x4c;
+    program[1] = (uint8_t)end;
+    program[2] = (uint8_t)(end >> 8);
+    rom[size - 4] = 0x00;
+    rom[size - 3] = 0xf8;
+
+    require(vcsDetectMapper(rom, size) == vcs3F && vcsValidCartImage(rom, size, vcs3F),
+            "Detect Tigervision banking and use the fixed window's reset vector.");
+    require(!vcsValidCartImage(rom, size - 1, vcs3F), "Reject a truncated 3F image.");
+    Vcs vcs;
+    vcsResetCartImage(&vcs, rom, size, vcs3F);
+    vcsRunCycles(&vcs, 0, 900);
+    require(vcs.ram[0] == markerBase, "3F starts in bank zero in the lower window.");
+    for (unsigned bank = 0; bank < bankCount; ++bank)
+        require(vcs.ram[bank + 1] == markerBase + bank, "3F can select every lower bank.");
+    require(vcs.ram[0x40] == markerBase + bankCount - 1, "The upper window stays fixed on the last bank.");
+    require(vcs.tia[0x09] == 0x42 && vcs.ram[0x41] == markerBase + 2,
+            "TIA writes in the decoded range both update their register and select a bank.");
+    require(vcs.ram[0x42] == markerBase + 2 && vcs.ram[0x43] == markerBase + 2 && vcs.ram[0x45] == markerBase + 2,
+            "Reads and accesses outside the decoded write range leave the bank alone.");
+    require(vcs.ram[0x46] == markerBase + bankCount - 1, "The installed bank count masks the bank register.");
+    printf("PASS: %u KiB Tigervision 3F detection, fixed window, TIA writes, and bank selection\n", (unsigned)(size / 1024));
+}
+
 static void make_ar_header(uint8_t *block, unsigned entry, uint8_t config, uint8_t loadId,
                            const uint8_t *pages, uint8_t pageCount) {
     uint8_t *header = block + vcsArHeaderOffset;
@@ -786,6 +838,8 @@ int main(void) {
     test_e0();
     test_fe();
     test_fe_detection();
+    test_tigervision_banks(4);
+    test_tigervision_banks(32);
     test_dpc_fetchers();
     test_dpc_random();
     test_dpc_music();

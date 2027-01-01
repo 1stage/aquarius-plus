@@ -1,5 +1,5 @@
 #include "VcsVideo.h"
-#include "joystick_cart.h"
+#include "joystick_ports_cart.h"
 
 #include <algorithm>
 
@@ -54,19 +54,6 @@ namespace {
         0x000, 0x222, 0x555, 0x777, 0x888, 0xaaa, 0xccc, 0xddd,
     });
 
-    uint32_t cartridgeCrc(const uint8_t *rom, size_t size) {
-        uint32_t crc = 0xffffffffu;
-        for (size_t i = 0; i < size; ++i) {
-            crc ^= rom[i];
-            for (unsigned bit = 0; bit < 8; ++bit) {
-                const bool lowBit = (crc & 1) != 0;
-                crc >>= 1;
-                if (lowBit)
-                    crc ^= 0xedb88320u;
-            }
-        }
-        return ~crc;
-    }
 }
 
 void VcsPhosphor::selectCartridge(const uint8_t *rom, size_t size) {
@@ -74,18 +61,20 @@ void VcsPhosphor::selectCartridge(const uint8_t *rom, size_t size) {
     // Match on size and checksum so filenames can stay flexible.
     switch (size) {
     case 8192: {
-        const auto crc = cartridgeCrc(rom, size);
-        enabled = crc == 0x70a59647 || crc == 0x3ba0d9bf; // Asteroids, Frogger II.
+        const auto crc = vcsCartridgeCrc(rom, size);
+        // Asteroids, Frogger II, Star Wars: The Arcade Game, Funky Fish, and Pleiades.
+        enabled = crc == 0x70a59647 || crc == 0x3ba0d9bf || crc == 0x65c31ca4 ||
+                  crc == 0xb53b33f1 || crc == 0x35589cec;
         break;
     }
     case 16384: {
-        const auto crc = cartridgeCrc(rom, size);
+        const auto crc = vcsCartridgeCrc(rom, size);
         // Dark Chambers, BurgerTime, and Masters of the Universe.
         enabled = crc == 0x83900281 || crc == 0xc183fbbc || crc == 0x0603e177;
         break;
     }
     case 32768:
-        enabled = cartridgeCrc(rom, size) == 0x560dac0c; // Princess Rescue.
+        enabled = vcsCartridgeCrc(rom, size) == 0x560dac0c; // Princess Rescue.
         break;
     default:
         enabled = false;
@@ -117,8 +106,8 @@ void VcsPhosphor::update(const Vcs &vcs) {
 }
 
 void resetJoystickCart(Vcs &vcs) {
-    static_assert(sizeof(joystickCart) == vcsCartSize);
-    vcsReset(&vcs, joystickCart);
+    static_assert(sizeof(joystickPortsCart) == vcsCartSize);
+    vcsReset(&vcs, joystickPortsCart);
 }
 
 void vcsPixels(const Vcs &vcs, void *buffer, int pitch, const uint32_t *blended) {

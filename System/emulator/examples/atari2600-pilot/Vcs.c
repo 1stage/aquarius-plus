@@ -9,15 +9,16 @@ enum {
     tiaColubk = 0x09, tiaCtrlpf = 0x0A, tiaRefp0 = 0x0B, tiaPf0 = 0x0D, tiaPf1 = 0x0E, tiaPf2 = 0x0F,
     tiaResp0 = 0x10, tiaAudc0 = 0x15, tiaGrp0 = 0x1B, tiaGrp1 = 0x1C, tiaEnam0 = 0x1D, tiaEnabl = 0x1F,
     tiaHmp0 = 0x20, tiaVdelp0 = 0x25, tiaVdelbl = 0x27, tiaResmp0 = 0x28,
-    tiaHmove = 0x2A, tiaHmclr = 0x2B, tiaCxclr = 0x2C, tiaInpt4 = 0x0C,
+    tiaHmove = 0x2A, tiaHmclr = 0x2B, tiaCxclr = 0x2C, tiaInpt0 = 0x08, tiaInpt4 = 0x0C,
     objP0 = 1, objP1 = 2, objM0 = 4, objM1 = 8, objBall = 16, objField = 32,
     clocksPerLine = 228, firstPixel = 68, cyclesPerNtscFrame = (228 / 3) * 262,
-    e0FirstHotspot = 0x1fe0, f8FirstHotspot = 0x1ff8,
+    e0FirstHotspot = 0x1fe0, f8FirstHotspot = 0x1ff8, f0Hotspot = 0x1ff0,
     cartHalfSize = 2048, tigervisionHotspot = 0x003f,
     e7FirstHotspot = 0x1fe0, e7RamHotspot = 0x1fe7, e7RamBankHotspot = 0x1fe8,
     e7LowerRam = e7RamHotspot - e7FirstHotspot, e7LowerRamSize = 1024, e7RamBankSize = 256,
     dpcProgramSize = 8192, dpcDisplaySize = 2048, dpcPayloadSize = dpcProgramSize + dpcDisplaySize,
     dpcMaxTrailerSize = 256, dpcOscillatorHz = 20000,
+    paddleTripCharge = 1 << 24, paddleMinCycles = 52, paddleMaxCycles = 379 * (clocksPerLine / 3),
 };
 
 static bool dpc_image_size(size_t size) {
@@ -74,12 +75,32 @@ static const CartMapper mappers[] = {
     [vcsAR]     = {0},
     [vcs3F]     = {0},
     [vcsE7]     = {0},
+    [vcsUA]     = {2, 0, 0, 0},
+    [vcsF0]     = {16, 0, f0Hotspot, 0},
+    [vcs32In1]  = {1, 0, 0, 0},
+    [vcs8In1]   = {2, 0, f8FirstHotspot, 0},
+    [vcs4In1_2K] = {1, 0, 0, 0},
+    [vcs4In1_4K] = {1, 0, 0, 0},
 };
 
 static unsigned rom_window_size(VcsMapper mapper) {
     if (mapper == vcsFlat1K)
         return 1024;
-    return mapper == vcsFlat2K ? 2048 : vcsCartSize;
+    return (mapper == vcsFlat2K || mapper == vcs32In1 || mapper == vcs4In1_2K) ? cartHalfSize : vcsCartSize;
+}
+
+unsigned vcsMulticartGameCount(VcsMapper mapper) {
+    if (mapper == vcs32In1)
+        return 32;
+    if (mapper == vcs8In1)
+        return 8;
+    if (mapper == vcs4In1_2K || mapper == vcs4In1_4K)
+        return 4;
+    return 1;
+}
+
+static size_t cart_game_size(VcsMapper mapper) {
+    return mappers[mapper].banks * rom_window_size(mapper);
 }
 
 size_t vcsMapperSize(VcsMapper mapper) {
@@ -91,7 +112,7 @@ size_t vcsMapperSize(VcsMapper mapper) {
         return 8 * cartHalfSize;
     if (mapper == vcsDPC)
         return dpcPayloadSize;
-    return mappers[mapper].banks * rom_window_size(mapper);
+    return cart_game_size(mapper) * vcsMulticartGameCount(mapper);
 }
 
 bool vcsMapperAcceptsSize(VcsMapper mapper, size_t size) {
@@ -232,8 +253,27 @@ VcsMapper vcsDetectMapper(const uint8_t *rom, size_t size) {
             return vcsEF;
         if (!memcmp(signature, "EFSC", 4))
             return vcsEFSC;
+        const uint32_t crc = vcsCartridgeCrc(rom, size);
+        if (crc == 0x26914ce0u) // Dynacom MegaBoy.
+            return vcsF0;
+        if (crc == 0xeaef28eau || crc == 0x05438099u) // Atari 32 in 1 cartridge and console ROM.
+            return vcs32In1;
+        if (crc == 0x5ddf79f5u) // Atari Supergames 8 in 1 prototype.
+            return vcs8In1;
     }
     const VcsMapper plain = vcsMapperForSize(size);
+    if (plain == vcsF8) {
+        const uint32_t crc = vcsCartridgeCrc(rom, size);
+        if (crc == 0xb53b33f1u || crc == 0x35589cecu) // Funky Fish and Pleiades.
+            return vcsUA;
+        if (crc == 0x8b304851u) // Atari 4 in 1 prototype.
+            return vcs4In1_2K;
+    }
+    if (plain == vcsF6) {
+        const uint32_t crc = vcsCartridgeCrc(rom, size);
+        if (crc == 0xcaf86fa7u || crc == 0x69ca1a92u) // Bitcorp 4 Game in One releases.
+            return vcs4In1_4K;
+    }
     // E0 code can have empty padding where the Superchip RAM ports would be.
     if (plain == vcsF8 && uses_e0_hotspots(rom))
         return vcsE0;
@@ -256,8 +296,40 @@ VcsMapper vcsDetectMapper(const uint8_t *rom, size_t size) {
     }
 }
 
+uint32_t vcsCartridgeCrc(const uint8_t *rom, size_t size) {
+    uint32_t crc = 0xffffffffu;
+    for (size_t i = 0; i < size; ++i) {
+        crc ^= rom[i];
+        for (unsigned bit = 0; bit < 8; ++bit) {
+            const bool lowBit = (crc & 1) != 0;
+            crc >>= 1;
+            if (lowBit)
+                crc ^= 0xedb88320u;
+        }
+    }
+    return ~crc;
+}
+
+static unsigned startup_bank(const uint8_t *rom, size_t size, VcsMapper mapper) {
+    // The 1982 Racer prototype loops in its BRK handler when started in bank 1.
+    if (mapper == vcsF8 && size == 2 * vcsCartSize && rom_word(rom + size - 4) == 0 &&
+        vcsCartridgeCrc(rom, size) == 0x794ed26du)
+        return 0;
+    return mappers[mapper].startupBank;
+}
+
 bool vcsValidResetVector(const uint8_t *rom, VcsMapper mapper) {
     return vcsValidCartImage(rom, vcsMapperSize(mapper), mapper);
+}
+
+bool vcsValidMulticartGame(const uint8_t *rom, VcsMapper mapper, unsigned game) {
+    const unsigned gameCount = vcsMulticartGameCount(mapper);
+    if (gameCount < 2 || game >= gameCount)
+        return false;
+    const size_t offset = game * cart_game_size(mapper);
+    const unsigned pc = rom_word(rom + offset + rom_window_size(mapper) - 4);
+    // The Centipede slot in Atari's 8 in 1 prototype has an erased vector.
+    return (pc & 0x1000) != 0 && (mapper != vcs8In1 || pc != 0xffff);
 }
 
 bool vcsValidCartImage(const uint8_t *rom, size_t size, VcsMapper mapper) {
@@ -267,8 +339,24 @@ bool vcsValidCartImage(const uint8_t *rom, size_t size, VcsMapper mapper) {
         return vcsValidSuperchargerImage(rom, size);
     if (mapper == vcs3F || mapper == vcsE7)
         return (rom_word(rom + size - 4) & 0x1000) != 0;
-    const unsigned vector = mappers[mapper].startupBank * vcsCartSize + rom_window_size(mapper) - 4;
+    if (mapper == vcs8In1)
+        return vcsValidMulticartGame(rom, mapper, 0);
+    const unsigned gameCount = vcsMulticartGameCount(mapper);
+    if (gameCount > 1) {
+        for (unsigned game = 0; game < gameCount; ++game) {
+            if (!vcsValidMulticartGame(rom, mapper, game))
+                return false;
+        }
+        return true;
+    }
+    const unsigned window = rom_window_size(mapper);
+    const unsigned vector = startup_bank(rom, size, mapper) * window + window - 4;
     const unsigned pc = rom_word(rom + vector);
+    if (pc == 0 && (mapper == vcsFlat4K || mapper == vcsF8)) {
+        // At startup $0000 reads as zero (BRK) from the TIA. These dumps
+        // reach the cartridge through the BRK vector without rewriting ROM.
+        return (rom_word(rom + vector + 2) & 0x1000) != 0;
+    }
     return (pc & 0x1000) != 0 && (mapper != vcsDPC || (pc & 0xfff) >= 0x40);
 }
 
@@ -365,6 +453,18 @@ static void dpc_write(VcsDpc *dpc, unsigned offset, uint8_t data) {
 }
 
 static void cart_hotspot(Vcs *vcs, unsigned address) {
+    if (vcs->mapper == vcsF0) {
+        if (address == f0Hotspot)
+            vcs->bank = (vcs->bank + 1) & 15;
+        return;
+    }
+    if (vcs->mapper == vcsUA) {
+        // UA watches mirrored addresses on the console side of the bus.
+        const unsigned select = address & 0x1260;
+        if (select == 0x0220 || select == 0x0240)
+            vcs->bank = select == 0x0240;
+        return;
+    }
     if (vcs->mapper == vcsE7) {
         if (address >= e7RamBankHotspot && address < e7RamBankHotspot + 4) {
             vcs->e7RamBank = (uint8_t)(address - e7RamBankHotspot);
@@ -393,7 +493,7 @@ static void cart_hotspot(Vcs *vcs, unsigned address) {
         return;
     }
     const CartMapper *mapper = &mappers[vcs->mapper];
-    if (address >= mapper->hotspot && address - mapper->hotspot < mapper->banks)
+    if (mapper->hotspot && address >= mapper->hotspot && address - mapper->hotspot < mapper->banks)
         vcs->bank = address - mapper->hotspot;
 }
 
@@ -421,7 +521,8 @@ static CartRamPort cart_ram_port(Vcs *vcs, unsigned offset) {
 }
 
 static uint8_t cart_read(Vcs *vcs, unsigned address) {
-    const unsigned offset = address & (rom_window_size(vcs->mapper) - 1);
+    const unsigned window = rom_window_size(vcs->mapper);
+    const unsigned offset = address & (window - 1);
     if (vcs->mapper == vcsDPC && offset < 0x40)
         return dpc_read(vcs, offset);
     if (vcs->mapper == vcsE0) {
@@ -442,7 +543,7 @@ static uint8_t cart_read(Vcs *vcs, unsigned address) {
             ? vcs->cartSize - cartHalfSize : vcs->bank * cartHalfSize;
         return vcs->cart[bankOffset + (address & (cartHalfSize - 1))];
     }
-    return vcs->cart[vcs->bank * vcsCartSize + offset];
+    return vcs->cart[vcs->cartOffset + vcs->bank * window + offset];
 }
 
 static bool playfield_pixel(const Vcs *vcs, unsigned x) {
@@ -535,19 +636,26 @@ static void tick_tia_writes(Vcs *vcs) {
 }
 
 static void tick_motion(Vcs *vcs) {
-    if (!vcs->moving || (vcs->horizontalClock & 3) != 0)
+    if (!vcs->movingObjects || (vcs->horizontalClock & 3) != 0)
         return;
     // Extra object clocks move the counters while their normal clocks are blanked.
     // The pulse sequence can carry from a late HMOVE into the next scanline.
     const unsigned blankEnd = firstPixel + (vcs->hmoveBlank ? 8 : 0);
-    if (vcs->horizontalClock < blankEnd) {
-        for (unsigned i = 0; i < 5; ++i) {
-            if (vcs->motionClock < vcs->motion[i])
-                vcs->position[i] = wrap_position(vcs->position[i] - 1);
-        }
+    const unsigned counter = vcs->motionClock & 15;
+    for (unsigned i = 0; i < 5; ++i) {
+        const unsigned object = 1u << i;
+        if (!(vcs->movingObjects & object))
+            continue;
+        // HMxx writes and HMCLR can change when a moving object stops.
+        // An object that already stopped waits for the next HMOVE strobe.
+        const unsigned stop = (vcs->tia[tiaHmp0 + i] >> 4) ^ 8;
+        if (counter == stop)
+            vcs->movingObjects &= ~object;
+        else if (vcs->horizontalClock < blankEnd)
+            vcs->position[i] = wrap_position(vcs->position[i] - 1);
     }
-    if (++vcs->motionClock == 15)
-        vcs->moving = false;
+    if (vcs->motionClock < 16)
+        ++vcs->motionClock;
 }
 
 static void color_clock(Vcs *vcs) {
@@ -595,6 +703,8 @@ static void apply_tia_write(Vcs *vcs, unsigned address, uint8_t value) {
     const uint8_t old = vcs->tia[address];
     vcs->tia[address] = value;
     if (address == tiaVblank) {
+        if (value & 0x80)
+            vcs->paddleCharge = 0;
         if (!(value & 0x40)) {
             vcs->fireLatched[0] = false;
             vcs->fireLatched[1] = false;
@@ -660,12 +770,10 @@ static void apply_tia_write(Vcs *vcs, unsigned address, uint8_t value) {
         if (extendBlank)
             vcs->hmoveBlank = true;
         vcs->motionClock = 0;
-        vcs->moving = true;
-        for (unsigned i = 0; i < 5; ++i) {
-            vcs->motion[i] = (vcs->tia[tiaHmp0 + i] >> 4) ^ 8;
-            if (offsetObjects)
+        vcs->movingObjects = (1u << 5) - 1;
+        if (offsetObjects)
+            for (unsigned i = 0; i < 5; ++i)
                 vcs->position[i] = wrap_position(vcs->position[i] + 8);
-        }
     } else if (address == tiaResmp0 || address == tiaResmp0 + 1) {
         if ((old & 2) && !(value & 2))
             vcs->position[2 + address - tiaResmp0] = wrap_position(vcs->position[address - tiaResmp0] + 4);
@@ -692,8 +800,15 @@ static void tia_write(Vcs *vcs, unsigned address, uint8_t value) {
         apply_tia_write(vcs, address, value);
 }
 static uint8_t joystick_port(const Vcs *vcs) {
+    if (vcs->drivingControllers) {
+        static const uint8_t grayCode[] = {3, 1, 0, 2};
+        return (uint8_t)(0xcc | (grayCode[vcs->driving[0].phase] << 4) | grayCode[vcs->driving[1].phase]);
+    }
     const unsigned directions = vcsUp | vcsDown | vcsLeft | vcsRight;
-    return (uint8_t)~(((vcs->joystick & directions) << 4) | (vcs->joystick2 & directions));
+    const unsigned left = vcs->paddleChargePerCycle
+        ? ((vcs->joystick & vcsFire) ? 0x80 : 0)
+        : (vcs->joystick & directions) << 4;
+    return (uint8_t)~(left | (vcs->joystick2 & directions));
 }
 
 static void tick_riot(Vcs *vcs) {
@@ -803,6 +918,8 @@ static void cpu_cycle(Vcs *vcs) {
         vcsAudioTick(&vcs->audio, vcs->tia + tiaAudc0);
     }
     tick_riot(vcs);
+    if (vcs->paddleChargePerCycle && !(vcs->tia[tiaVblank] & 0x80) && vcs->paddleCharge < paddleTripCharge)
+        vcs->paddleCharge += vcs->paddleChargePerCycle;
     if (vcs->tia[tiaVblank] & 0x40) {
         vcs->fireLatched[0] |= (vcs->joystick & vcsFire) != 0;
         vcs->fireLatched[1] |= (vcs->joystick2 & vcsFire) != 0;
@@ -821,7 +938,7 @@ static void cpu_cycle(Vcs *vcs) {
     }
     if (vcs->mapper == vcsAR)
         vcsSuperchargerAccess(&vcs->supercharger, address);
-    else if (address & 0x1000)
+    else if ((address & 0x1000) || vcs->mapper == vcsUA)
         cart_hotspot(vcs, address);
     if ((vcs->pins & M6502_RW) != 0) {
         uint8_t data = vcs->dataBus;
@@ -855,6 +972,10 @@ static void cpu_cycle(Vcs *vcs) {
             const unsigned reg = address & 0x0f;
             if (reg < 8)
                 data = (data & 0x3f) | vcs->collisions[reg];
+            else if (reg == tiaInpt0 && vcs->paddleChargePerCycle)
+                data = (data & 0x7f) | (vcs->paddleCharge >= paddleTripCharge ? 0x80 : 0);
+            else if (reg == tiaInpt4 && vcs->paddleChargePerCycle)
+                data |= 0x80; // Paddle Fire is routed to SWCHA, not INPT4.
             else if (reg == tiaInpt4 || reg == tiaInpt4 + 1) {
                 const unsigned player = reg - tiaInpt4;
                 const unsigned keys = player == 0 ? vcs->joystick : vcs->joystick2;
@@ -882,6 +1003,37 @@ static void cpu_cycle(Vcs *vcs) {
     vcs->pins = m6502_tick(&vcs->cpu, vcs->pins);
 }
 
+void vcsSetPaddlePosition(Vcs *vcs, unsigned position) {
+    if (position > vcsPaddleMaxPosition)
+        position = vcsPaddleMaxPosition;
+    // For a fixed resistance, the time to reach the trip voltage is proportional to resistance.
+    // Accumulate that fraction across changes of position until VBLANK dumps the capacitor.
+    const unsigned cycles = paddleMinCycles + (paddleMaxCycles - paddleMinCycles) * position / vcsPaddleMaxPosition;
+    vcs->paddleChargePerCycle = (paddleTripCharge + cycles - 1) / cycles;
+}
+
+void vcsUpdateDriving(Vcs *vcs, unsigned leftController) {
+    if (!vcs->drivingControllers)
+        return;
+
+    // Step on the first update of a turn, then once per four host frames.
+    // Keep the last phase when stopped so the cartridge sees no extra step.
+    const unsigned inputs[] = {leftController, vcs->joystick2};
+    for (unsigned port = 0; port < 2; ++port) {
+        VcsDrivingController *controller = &vcs->driving[port];
+        const int direction = ((inputs[port] & vcsRight) != 0) - ((inputs[port] & vcsLeft) != 0);
+        if (direction != controller->direction) {
+            controller->direction = (int8_t)direction;
+            controller->repeat = 0;
+        }
+        if (!direction)
+            continue;
+        if (!controller->repeat)
+            controller->phase = (uint8_t)((controller->phase + (direction > 0 ? 1 : 3)) & 3);
+        controller->repeat = (uint8_t)((controller->repeat + 1) % 4);
+    }
+}
+
 void vcsReset(Vcs *vcs, const uint8_t *cart4k) {
     vcsResetCart(vcs, cart4k, vcsFlat4K);
 }
@@ -891,12 +1043,17 @@ void vcsResetCart(Vcs *vcs, const uint8_t *rom, VcsMapper mapper) {
 }
 
 void vcsResetCartImage(Vcs *vcs, const uint8_t *rom, size_t size, VcsMapper mapper) {
+    vcsResetCartGame(vcs, rom, size, mapper, 0);
+}
+
+void vcsResetCartGame(Vcs *vcs, const uint8_t *rom, size_t size, VcsMapper mapper, unsigned game) {
     const m6502_desc_t config = {0};
     memset(vcs, 0, sizeof(*vcs));
     vcs->cart = rom;
     vcs->cartSize = size;
+    vcs->cartOffset = (game % vcsMulticartGameCount(mapper)) * cart_game_size(mapper);
     vcs->mapper = mapper;
-    vcs->bank = mappers[mapper].startupBank;
+    vcs->bank = startup_bank(rom, size, mapper);
     vcs->cartSegments[0] = 4;
     vcs->cartSegments[1] = 5;
     vcs->cartSegments[2] = 6;

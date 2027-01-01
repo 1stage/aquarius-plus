@@ -15,6 +15,38 @@ constexpr unsigned palStartupProbe = 8;
 constexpr unsigned joystickButtons = vcsUp | vcsDown | vcsLeft | vcsRight | vcsFire;
 constexpr unsigned gamepadResume = 1 << 7;
 constexpr unsigned gamepadPicker = 1 << 8;
+constexpr uint8_t writeKeyboardBuffer = 0x12;
+constexpr uint8_t f12Character = 0x93;
+struct PaddleRange {
+    int minimum;
+    int center;
+    int maximum;
+};
+
+// The two Night Driver ROMs measure different parts of the physical paddle range.
+constexpr PaddleRange nightDriverNtsc{54, 92, 128};
+constexpr PaddleRange nightDriverPal{92, 128, 155};
+// The buckets reach both edges of the field over this range.
+constexpr PaddleRange kaboom{30, 67, 112};
+constexpr int paddleStep = 2;
+
+const PaddleRange *configureControllers(Vcs &machine) {
+    const size_t size = machine.cartSize / vcsMulticartGameCount(machine.mapper);
+    if (size != 2048)
+        return nullptr;
+    const auto crc = vcsCartridgeCrc(machine.cart + machine.cartOffset, size);
+    machine.drivingControllers = crc == 0xb43da2a3u || crc == 0x7f77afc9u; // Indy 500, NTSC and PAL.
+    const PaddleRange *range = nullptr;
+    if (crc == 0x600d8a96u)
+        range = &nightDriverNtsc;
+    else if (crc == 0xb028e338u)
+        range = &nightDriverPal;
+    else if (crc == 0x813f00f6u || crc == 0x63f8f529u || crc == 0xb4901d54u)
+        range = &kaboom; // Activision NTSC/PAL and CCE.
+    if (range)
+        vcsSetPaddlePosition(&machine, range->center);
+    return range;
+}
 
 unsigned gamepadButtons(const GamePadData &pad) {
     constexpr unsigned directions = GCB_DPAD_UP | GCB_DPAD_DOWN | GCB_DPAD_LEFT | GCB_DPAD_RIGHT;
@@ -40,6 +72,10 @@ struct Core {
     CartPicker picker;
     std::array<uint8_t, vcsMaxCartSize> cartridge{};
     VcsMapper currentMapper = vcsUnsupported;
+    unsigned multicartGame = 0;
+    const PaddleRange *paddleRange = nullptr;
+    const PaddleRange *startingPaddleRange = nullptr;
+    int paddlePosition = 0;
     uint8_t consoleSwitches = vcsColor;
     unsigned keyboardJoystick = 0;
     unsigned gamepads[2] = {};
@@ -47,6 +83,7 @@ struct Core {
     uint64_t keys = 0;
     uint64_t newKeys = 0;
     bool helpVisible = false;
+    bool helpPressed = false;
     bool pickerUsedFire = false;
     bool selected = false;
     size_t length = 0;
@@ -60,21 +97,33 @@ struct Core {
 
     explicit Core(const AqplusCoreHost &host) : picker(host) { reset(); }
 
-    void reset() {
+    void reset(bool cold = false) {
         if (startupFrames) {
             startupFrames = 0;
             picker.status.clear();
         }
         if (currentMapper != vcsUnsupported) {
-            const bool pal = vcs.pal;
-            vcsResetCartImage(&vcs, cartridge.data(), vcs.cartSize, currentMapper);
+            const unsigned gameCount = vcsMulticartGameCount(currentMapper);
+            const unsigned previousGame = multicartGame;
+            if (cold && gameCount > 1) {
+                do {
+                    multicartGame = (multicartGame + 1) % gameCount;
+                } while (!vcsValidMulticartGame(cartridge.data(), currentMapper, multicartGame));
+            }
+            const bool pal = vcs.pal && multicartGame == previousGame;
+            vcsResetCartGame(&vcs, cartridge.data(), vcs.cartSize, currentMapper, multicartGame);
+            paddleRange = configureControllers(vcs);
             vcs.pal = pal;
         } else {
             resetJoystickCart(vcs);
+            paddleRange = nullptr;
         }
+        if (paddleRange)
+            paddlePosition = paddleRange->center;
         palClockRemainder = 0;
         phosphor.reset();
         helpVisible = false;
+        helpPressed = false;
         keyboardJoystick = newGamepadButtons = 0;
         keys = newKeys = 0;
     }
@@ -83,8 +132,9 @@ struct Core {
         const auto pressed = [&](int key) { return (newKeys & (uint64_t{1} << key)) != 0; };
         const unsigned pad = newGamepadButtons;
         newGamepadButtons = 0;
-        const bool tab = pressed(KEY_TAB) && !(keys & (uint64_t{1} << KEY_CTRL));
-        if (!picker.visible && tab) {
+        const bool toggleHelp = helpPressed;
+        helpPressed = false;
+        if (!picker.visible && toggleHelp) {
             helpVisible = !helpVisible;
         } else if (!helpVisible) {
             if (pressed(KEY_C)) consoleSwitches ^= vcsColor;
@@ -110,19 +160,21 @@ struct Core {
                 switch (picker.update()) {
                 case CartPicker::Result::demo:
                     currentMapper = vcsUnsupported;
+                    paddleRange = nullptr;
                     resetJoystickCart(vcs);
                     phosphor.selectCartridge(nullptr, 0);
                     picker.dismiss();
                     break;
                 case CartPicker::Result::cartridge:
                     vcsResetCartImage(&startingCart, picker.data.data(), picker.romSize(), picker.mapper);
+                    startingPaddleRange = configureControllers(startingCart);
                     startupFrames = cartridgeStartupLimit;
                     picker.status = "Starting cartridge...";
                     break;
                 case CartPicker::Result::pending: break;
                 }
             }
-        } else if (!helpVisible && !tab && (pressed(KEY_R) || (pad & gamepadPicker))) {
+        } else if (!helpVisible && !toggleHelp && (pressed(KEY_R) || (pad & gamepadPicker))) {
             picker.show();
         }
         newKeys = 0;
@@ -134,7 +186,13 @@ struct Core {
         vcs.consoleSwitches = consoleSwitches;
         const unsigned pad1 = gamepads[0] & joystickButtons;
         const unsigned joystick = keyboardJoystick | (pickerUsedFire ? pad1 & ~vcsFire : pad1);
+        if (paddleRange) {
+            const int steering = ((joystick & vcsLeft) != 0) - ((joystick & vcsRight) != 0);
+            paddlePosition = std::clamp(paddlePosition + steering * paddleStep, paddleRange->minimum, paddleRange->maximum);
+            vcsSetPaddlePosition(&vcs, paddlePosition);
+        }
         vcs.joystick2 = gamepads[1] & joystickButtons;
+        vcsUpdateDriving(&vcs, joystick);
         bool updated;
         if (vcs.pal) {
             // Three TIA color clocks per CPU cycle and 60 Aquarius+ host updates
@@ -180,6 +238,10 @@ struct Core {
             vcs.cart = cartridge.data();
             palClockRemainder = 0;
             currentMapper = picker.mapper;
+            multicartGame = 0;
+            paddleRange = startingPaddleRange;
+            if (paddleRange)
+                paddlePosition = paddleRange->center;
             phosphor.selectCartridge(cartridge.data(), picker.romSize());
             startupFrames = 0;
             picker.dismiss();
@@ -196,7 +258,7 @@ struct Core {
         else
             vcsPixels(vcs, buffer, pitch, phosphor.picture());
         if (helpVisible)
-            drawAtariControls(buffer, pitch, consoleSwitches);
+            drawAtariControls(buffer, pitch, consoleSwitches, vcs, currentMapper == vcsUnsupported);
         std::array<uint32_t, 16> colors{};
         for (size_t i = 0; i < colors.size(); ++i) {
             const unsigned value = palette[2 * i] | (unsigned{palette[2 * i + 1]} << 8);
@@ -272,6 +334,11 @@ struct Core {
         }
         switch (request[0]) {
         case 0x10: if (length == 9) updateJoystick(); break;
+        case writeKeyboardBuffer:
+            // F12 arrives through the stock ESP character stream, outside the keyboard matrix.
+            if (length == 2 && request[1] == f12Character && !(keys & (uint64_t{1} << KEY_CTRL)))
+                helpPressed = true;
+            break;
         case 0x14:
         case 0x15:
             if (length == 1 + sizeof(GamePadData)) updateGamepad(request[0] - 0x14);
@@ -300,7 +367,7 @@ extern "C" __declspec(dllexport) const AqplusCorePlugin *aqplus_get_core_plugin(
         AQPLUS_CORE_PLUGIN_ABI,
         [](const AqplusCoreHost *host) -> void * { return host ? new (std::nothrow) Core(*host) : nullptr; },
         [](void *core) { delete static_cast<Core *>(core); },
-        [](void *core, int) { static_cast<Core *>(core)->reset(); },
+        [](void *core, int cold) { static_cast<Core *>(core)->reset(cold != 0); },
         [](void *core, int16_t *audio, unsigned frames) { static_cast<Core *>(core)->frame(audio, frames); },
         [](void *, int *w, int *h) { *w = vcsCanvasWidth; *h = vcsCanvasHeight; },
         [](void *core, void *buffer, int pitch) { static_cast<Core *>(core)->pixels(buffer, pitch); },

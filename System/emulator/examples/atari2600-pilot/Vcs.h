@@ -16,7 +16,7 @@ enum { vcsColor = 0x08, vcsLeftExpert = 0x40, vcsRightExpert = 0x80 };
 typedef enum {
     vcsUnsupported, vcsFlat2K, vcsFlat4K, vcsF8, vcsF6, vcsF4,
     vcsF8SC, vcsF6SC, vcsF4SC, vcsFA, vcsEF, vcsEFSC, vcsE0, vcsFE, vcsDPC, vcsFlat1K,
-    vcsAR, vcs3F, vcsE7
+    vcsAR, vcs3F, vcsE7, vcsUA, vcsF0, vcs32In1, vcs8In1, vcs4In1_2K, vcs4In1_4K
 } VcsMapper;
 
 typedef struct {
@@ -40,10 +40,17 @@ typedef struct {
 } VcsTiaWrite;
 
 typedef struct {
+    uint8_t phase;
+    uint8_t repeat;
+    int8_t direction;
+} VcsDrivingController;
+
+typedef struct {
     m6502_t cpu;
     uint64_t pins;
     const uint8_t *cart;
     size_t cartSize;
+    size_t cartOffset;
     unsigned bank;
     VcsMapper mapper;
     uint8_t cartRam[vcsCartRamSize];
@@ -61,9 +68,8 @@ typedef struct {
     unsigned tiaWriteCount;
     int position[5];
     bool skipPrimaryPlayerCopy[2];
-    unsigned motion[5];
     unsigned motionClock;
-    bool moving;
+    unsigned movingObjects;
     unsigned joystick;
     unsigned joystick2;
     uint8_t consoleSwitches;
@@ -93,16 +99,27 @@ typedef struct {
     bool playfieldOn;
     bool hmoveBlank;
     bool fireLatched[2];
+    uint32_t paddleCharge;
+    uint32_t paddleChargePerCycle;
+    bool drivingControllers;
+    VcsDrivingController driving[2];
     bool pal;
     VcsAudio audio;
     uint8_t pictures[2][vcsWidth * vcsMaxHeight];
 } Vcs;
 
+enum { vcsPaddleMaxPosition = 255 };
+void vcsSetPaddlePosition(Vcs *vcs, unsigned position);
+void vcsUpdateDriving(Vcs *vcs, unsigned leftController);
 void vcsReset(Vcs *vcs, const uint8_t *cart4k);
 void vcsResetCart(Vcs *vcs, const uint8_t *rom, VcsMapper mapper);
 void vcsResetCartImage(Vcs *vcs, const uint8_t *rom, size_t size, VcsMapper mapper);
+void vcsResetCartGame(Vcs *vcs, const uint8_t *rom, size_t size, VcsMapper mapper, unsigned game);
+unsigned vcsMulticartGameCount(VcsMapper mapper);
+bool vcsValidMulticartGame(const uint8_t *rom, VcsMapper mapper, unsigned game);
 VcsMapper vcsMapperForSize(size_t size);
 VcsMapper vcsDetectMapper(const uint8_t *rom, size_t size);
+uint32_t vcsCartridgeCrc(const uint8_t *rom, size_t size);
 size_t vcsMapperSize(VcsMapper mapper);
 bool vcsMapperAcceptsSize(VcsMapper mapper, size_t size);
 bool vcsValidCartImage(const uint8_t *rom, size_t size, VcsMapper mapper);

@@ -78,6 +78,48 @@ static void test_joystick_ports(void) {
     puts("PASS: both joystick direction nibbles and independent trigger latches");
 }
 
+static void test_driving_controllers(void) {
+    uint8_t rom[vcsCartSize] = {0};
+    uint8_t *program = rom;
+    read_into(&program, 0x0280, 0x80); // SWCHA
+    read_into(&program, 0x000c, 0x81); // INPT4, left accelerator
+    read_into(&program, 0x000d, 0x82); // INPT5, right accelerator
+    finish_program(rom, program, sizeof(rom));
+    program[1] = 0; // Repeat the register reads.
+
+    Vcs vcs;
+    vcsResetCart(&vcs, rom, vcsFlat4K);
+    vcs.drivingControllers = true;
+    vcsRunCycles(&vcs, 0, 100);
+    require(vcs.ram[0] == 0xff, "Both encoders start at phase 11.");
+
+    vcs.joystick2 = vcsLeft | vcsFire;
+    vcsUpdateDriving(&vcs, vcsRight);
+    vcsRunCycles(&vcs, vcsRight, 100);
+    require(vcs.ram[0] == 0xde && (vcs.ram[1] & 0x80) && !(vcs.ram[2] & 0x80),
+            "Clockwise and counterclockwise emit adjacent, independent phases and right fire.");
+
+    for (unsigned hostFrame = 0; hostFrame < 3; ++hostFrame)
+        vcsUpdateDriving(&vcs, vcsRight);
+    vcsRunCycles(&vcs, vcsRight, 100);
+    require(vcs.ram[0] == 0xde, "A held turn keeps each phase readable for four host frames.");
+
+    vcsUpdateDriving(&vcs, vcsRight);
+    vcsRunCycles(&vcs, vcsRight, 100);
+    require(vcs.ram[0] == 0xcc, "Both encoders advance to phase 00.");
+
+    vcs.joystick2 = 0;
+    vcsUpdateDriving(&vcs, vcsLeft);
+    vcsRunCycles(&vcs, vcsLeft | vcsFire, 100);
+    require(vcs.ram[0] == 0xdc && !(vcs.ram[1] & 0x80) && (vcs.ram[2] & 0x80),
+            "An immediate reversal steps back while the other encoder holds and right fire releases.");
+
+    vcsUpdateDriving(&vcs, vcsRight | vcsLeft);
+    vcsRunCycles(&vcs, 0, 100);
+    require(vcs.ram[0] == 0xdc, "Opposing turns cancel without recentering either encoder.");
+    puts("PASS: independent driving encoders, quadrature step order, reversal, hold and acceleration");
+}
+
 static void test_mapper(unsigned count, unsigned hotspot, unsigned startup, VcsMapper mapper, const char *name) {
     uint8_t rom[vcsMaxCartSize] = {0};
     uint8_t *program = rom + 0x300;
@@ -835,6 +877,23 @@ static void test_hmove_at_line_start(void) {
     puts("PASS: HMOVE at clock zero moves objects without extending blanking");
 }
 
+static void test_clear_during_hmove(void) {
+    uint8_t rom[vcsCartSize] = {
+        0xa9, 0x70, 0x85, 0x20,  // P0 would receive 15 extra clocks.
+        0xa9, 0x80, 0x85, 0x21,  // P1 stops at the first clock.
+        0x85, 0x02,              // Start a fresh line.
+        0x85, 0x2a, 0x85, 0x2b,  // HMOVE, followed one store later by HMCLR.
+    };
+    finish_program(rom, rom + 14, sizeof(rom));
+    Vcs vcs;
+    vcsReset(&vcs, rom);
+    vcs.position[0] = vcs.position[1] = 60;
+    vcsRunCycles(&vcs, 0, 300);
+    require(vcs.position[0] == 60, "HMCLR gives the moving player eight extra clocks.");
+    require(vcs.position[1] == 68, "HMCLR leaves a player that has stopped alone.");
+    puts("PASS: HMCLR updates a move in progress without restarting a stopped player");
+}
+
 static void test_player_reset_during_display(void) {
     uint8_t rom[vcsCartSize] = {0};
     const uint8_t setup[] = {
@@ -892,8 +951,95 @@ static void test_power_on_timer(void) {
     puts("PASS: the RIOT timer is already counting at power-on");
 }
 
+static void test_brk_startup(VcsMapper mapper) {
+    uint8_t rom[2 * vcsCartSize] = {0};
+    const size_t size = vcsMapperSize(mapper);
+    uint8_t *bank = rom + size - vcsCartSize;
+    uint8_t *program = bank;
+    write_value(&program, 0x80, 0x5a);
+    finish_program(bank, program, vcsCartSize);
+    bank[vcsCartSize - 3] = 0;
+    require(!vcsValidResetVector(rom, mapper), "A zero reset vector also requires a cartridge BRK vector.");
+
+    bank[vcsCartSize - 1] = 0xf0;
+    require(vcsValidResetVector(rom, mapper), "A zero reset vector can start a cartridge through BRK.");
+    Vcs vcs;
+    vcsResetCart(&vcs, rom, mapper);
+    vcsRunCycles(&vcs, 0, 100);
+    require(vcs.ram[0] == 0x5a, "The CPU executes the cartridge's BRK handler after reset.");
+
+    bank[vcsCartSize - 4] = 0x80;
+    require(!vcsValidResetVector(rom, mapper), "A reset to another non-cartridge address is invalid.");
+}
+
+static void test_ua(void) {
+    uint8_t rom[2 * vcsCartSize] = {0};
+    uint8_t *program = rom;
+    read_into(&program, 0xf300, 0x80);
+    write_value(&program, 0x0ac0, 0x42); // Mirrored bank 1 hotspot and RIOT port A.
+    read_into(&program, 0xf300, 0x81);
+    read_into(&program, 0xfff8, 0x82); // Ordinary ROM on UA.
+    read_into(&program, 0xf300, 0x83);
+    read_into(&program, 0x0f20, 0x84); // Mirrored bank 0 hotspot and TIA collision read.
+    read_into(&program, 0xf300, 0x85);
+    finish_program(rom, program, vcsCartSize);
+    memcpy(rom + vcsCartSize, rom, vcsCartSize);
+    rom[0x300] = 0xa0;
+    rom[vcsCartSize + 0x300] = 0xa1;
+    rom[vcsCartSize + 0xff8] = 0x77;
+
+    Vcs vcs;
+    require(vcsValidResetVector(rom, vcsUA), "UA uses the reset vector in bank 0.");
+    vcsResetCart(&vcs, rom, vcsUA);
+    vcs.collisions[0] = 0x80;
+    vcsRunCycles(&vcs, 0, 165);
+    require(vcs.ram[0] == 0xa0 && vcs.ram[1] == 0xa1 && vcs.ram[5] == 0xa0,
+            "UA selects each ROM bank through the mirrored console address.");
+    require(vcs.ram[2] == 0x77 && vcs.ram[3] == 0xa1, "The F8 hotspot is ordinary ROM on UA.");
+    require(vcs.riotPort[0] == 0x42 && (vcs.ram[4] & 0xc0) == 0x80,
+            "UA hotspot accesses still reach the RIOT and TIA.");
+    puts("PASS: UA startup, mirrored read and write hotspots, and console bus forwarding");
+}
+
+static void test_f0(void) {
+    uint8_t rom[vcsMaxCartSize] = {0};
+    uint8_t *program = rom;
+    read_into(&program, 0xf300, 0x80);
+    for (unsigned step = 1; step <= 16; ++step) {
+        if (step & 1)
+            read_into(&program, 0xfff0, 0xa0 + step);
+        else
+            write_value(&program, 0xdff0, 0);
+        read_into(&program, 0xf300, 0x80 + step);
+    }
+    read_into(&program, 0xfff1, 0x91);
+    read_into(&program, 0xf300, 0x92);
+    finish_program(rom, program, vcsCartSize);
+    for (unsigned bank = 0; bank < 16; ++bank) {
+        uint8_t *code = rom + bank * vcsCartSize;
+        if (bank != 0)
+            memcpy(code, rom, vcsCartSize);
+        code[0x300] = (uint8_t)(0x40 + bank);
+        code[0xff0] = (uint8_t)(0x60 + bank);
+        code[0xff1] = (uint8_t)(0x80 + bank);
+    }
+    require(vcsValidResetVector(rom, vcsF0), "F0 validates the bank 0 reset vector.");
+    Vcs vcs;
+    vcsResetCart(&vcs, rom, vcsF0);
+    vcsRunCycles(&vcs, 0, 370);
+    for (unsigned step = 0; step <= 16; ++step) {
+        require(vcs.ram[step] == 0x40 + (step & 15), "F0 advances through all 16 banks and wraps.");
+        if (step & 1)
+            require(vcs.ram[0x20 + step] == 0x60 + step, "An F0 hotspot read returns the new bank's byte.");
+    }
+    require(vcs.ram[0x11] == 0x80 && vcs.ram[0x12] == 0x40 && vcs.bank == 0,
+            "The address next to the F0 hotspot leaves the bank untouched.");
+    puts("PASS: F0 bank 0 startup, all 16 banks, mirrored writes, and wraparound");
+}
+
 int main(void) {
     test_joystick_ports();
+    test_driving_controllers();
     test_mapper(2, 0xff8, 1, vcsF8, "F8");
     test_mapper(4, 0xff6, 0, vcsF6, "F6");
     test_mapper(8, 0xff4, 0, vcsF4, "F4");
@@ -908,6 +1054,8 @@ int main(void) {
     test_e0();
     test_fe();
     test_fe_detection();
+    test_ua();
+    test_f0();
     test_tigervision_banks(4);
     test_tigervision_banks(32);
     test_e7_banks(4, (const uint8_t[]){1, 1, 1, 1, 0, 1, 2});
@@ -920,6 +1068,9 @@ int main(void) {
     test_supercharger_bus();
     test_switches_and_mirror();
     test_1k_mirror();
+    test_brk_startup(vcsFlat4K);
+    test_brk_startup(vcsF8);
+    puts("PASS: zero reset vectors on 4 KiB and F8 cartridges use a valid BRK vector");
     test_power_on_timer();
     raster_test(false);
     raster_test(true);
@@ -927,6 +1078,7 @@ int main(void) {
     test_hmove_blank_collisions();
     test_late_motion();
     test_hmove_at_line_start();
+    test_clear_during_hmove();
     test_player_reset_during_display();
     return EXIT_SUCCESS;
 }

@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-void drawAtariControls(void *buffer, int pitch, uint8_t switches);
+void drawAtariControls(void *buffer, int pitch, uint8_t switches, const Vcs &vcs, bool builtIn);
 
 class CartPicker {
 public:

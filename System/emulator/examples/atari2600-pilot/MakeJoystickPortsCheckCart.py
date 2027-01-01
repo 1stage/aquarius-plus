@@ -9,6 +9,7 @@ from MakeJoystickCart import Cartridge
 
 
 ARTWORK = Path(__file__).with_name('joytest.png')
+PANEL_ARTWORK = Path(__file__).with_name('joytest-panels.png')
 VSYNC, VBLANK, WSYNC = 0x00, 0x01, 0x02
 NUSIZ0, NUSIZ1, COLUP0, COLUP1, COLUPF, COLUBK = range(0x04, 0x0A)
 CTRLPF, PF1, PF2, RESP0, GRP0, GRP1 = 0x0A, 0x0E, 0x0F, 0x10, 0x1B, 0x1C
@@ -78,12 +79,29 @@ def joystick_ports_cart():
                                           ((1, 4), (0, 0), (5, 5), (5, 6), (103, 70), (10, 6)))
     assert len({black, wood, blue, gold, red, legend}) == 6
     sprites = direction_art(rows, red // 2)
+    panels = artwork_rows(PANEL_ARTWORK)
+    case_color = 0xa2
+    case_ink = case_color & 0xf0
+    guide_ink = gold - 4
     field = []
-    for row in rows[PANEL_TOP:PANEL_END]:
-        cells = [any(pixel != black // 2 for pixel in row[x:x + 4]) for x in range(0, 80, 4)]
+    inner_inks = []
+    for y in range(PANEL_TOP, PANEL_END):
+        row = panels[69 if 70 <= y < 72 else y]
+        # Background cells are four pixels wide. The left panel is repeated.
+        # The inner region uses one ink per line, gold for the guide or blue
+        # for the stick. The shell uses blue throughout.
+        has_blue_stick = 72 <= y < 131 and case_color // 2 in row[24:56:4]
+        inner_color, inner_ink = (case_color, case_ink) if has_blue_stick else (gold, guide_ink)
+        inner_inks.append(inner_ink)
+        cells = [row[x] == case_color // 2 if x in (16, 60) or y < 60 or y >= 131
+                 else row[x] == inner_color // 2 for x in range(0, 80, 4)]
         field.append((bitmap(cells[4:12]), bitmap(reversed(cells[12:20]))))
-    fire_width = [row[96:108].count(red // 2) if 61 <= y < 77 else 0
-                  for y, row in enumerate(rows[PANEL_TOP:PANEL_END], PANEL_TOP)]
+
+    # Draw the buttons pixel for pixel using the normal and pressed examples.
+    button_up, button_down = [0, 0, 0], [0, 0, 0]
+    for row in panels[59:70]:
+        for table, offset, color in ((button_up, 0, case_color), (button_down, 80, red)):
+            table.append(bitmap(pixel == color // 2 for pixel in row[offset + 21:offset + 29]))
 
     cart = Cartridge()
     emit, mark, branch, absolute = cart.emit, cart.place, cart.branch, cart.absolute
@@ -242,50 +260,67 @@ def joystick_ports_cart():
         store(word('P2', y), GRP1)
         emit(0x85, WSYNC)
     store(0, GRP0, GRP1)
-    store(0x30, NUSIZ0, NUSIZ1)  # One normal sprite and an eight-pixel fire missile per port.
-    position(X0, 0, from_ram=True)
-    position(X1, 1, from_ram=True)
-    position(23, 2)
-    position(103, 3)
+    store(0, NUSIZ0, NUSIZ1)
+    position(24, 0)
+    position(104, 1)
     fine_motion()
-    store(red, COLUP0, COLUP1)
-    store(blue, COLUPF)
-    wait(4, 'before_controllers')
-    emit(0xA2, blue, 0xA0, 0, 0x85, WSYNC)
+    for i, fire in enumerate((FIRE0, FIRE1)):
+        emit(0xA2, case_color, 0xA5, fire)
+        branch(0xF0, f'button_color_{i}')
+        emit(0xA2, red)
+        mark(f'button_color_{i}')
+        emit(0x86, COLUP0 + i)
+    store(case_ink, COLUPF)
+    wait(7, 'before_controllers')
+    emit(0xA0, 0, 0x85, WSYNC)
     absolute(0x4C, 'buttons')
+
+    def draw_button(port, fire):
+        emit(0xA5, fire)
+        branch(0xF0, f'unpressed_{port}')
+        absolute(0xB9, 'button_down')
+        absolute(0x4C, f'button_draw_{port}')
+        mark(f'unpressed_{port}')
+        absolute(0xB9, 'button_up')
+        mark(f'button_draw_{port}')
+        emit(0x85, GRP0 + port)
 
     mark('buttons')
-    emit(0xB1, ARROW0, 0x85, GRP0)
+    draw_button(0, FIRE0)
     absolute(0xB9, 'field1')  # LDA table,Y
-    emit(0x85, PF1, 0xA5, FIRE0)
-    absolute(0x39, 'fire_mask')  # AND table,Y
-    emit(0x85, ENAM0)
+    emit(0x85, PF1)
     absolute(0xB9, 'field2')
-    emit(0x85, PF2, 0xB1, ARROW1, 0x85, GRP1, 0xA5, FIRE1)
-    absolute(0x39, 'fire_mask')
-    emit(0x85, ENAM1, 0xC8)
-    # Both fire lamps are past the beam here. Set their widths for the next
-    # line, using the narrow ends of the pressed button drawn in the PNG.
-    absolute(0xB9, 'fire_size')
-    emit(0x85, NUSIZ0, 0x85, NUSIZ1, 0xC0, 78 - PANEL_TOP)
-    branch(0xF0, 'before_ring')
+    emit(0x85, PF2)
+    draw_button(1, FIRE1)
+    emit(0xC8, 0xC0, len(button_up))
+    branch(0xF0, 'after_buttons')
     emit(0x85, WSYNC)
     absolute(0x4C, 'buttons')
-    mark('before_ring')
-    emit(0x85, WSYNC)
-    absolute(0x4C, 'ring')
+    mark('after_buttons')
+    # Player 0 has finished drawing on the last button line. Start its
+    # repositioning with that line's WSYNC, leaving player 1 visible to the right.
+    store(0, GRP0)
+    position(X0, 0, from_ram=True)
+    store(0, GRP1)
+    store(red, COLUP0, COLUP1)
+    position(X1, 1, from_ram=True)
+    emit(0xA2, case_ink, 0xA0, 72 - PANEL_TOP)
+    # HMOVE takes the same three cycles as the branch into later ring lines.
+    fine_motion()
 
     # The two field registers repeat for both cases. Select gold over the
-    # circle and blue at the edges. Page-aligned tables keep these writes
-    # on the same color clocks for every Y and every choice of arrow.
+    # guide or blue over the stick, with blue at the edges. Page-aligned
+    # tables keep these writes on the same clocks for every row and arrow.
     mark('ring')
     emit(0x86, COLUPF)
     absolute(0xB9, 'field1')
-    emit(0x85, PF1, 0xB1, ARROW0, 0x85, GRP0, 0xA9, gold, 0xEA, 0xEA, 0x85, COLUPF)
+    emit(0x85, PF1, 0xB1, ARROW0, 0x85, GRP0)
+    absolute(0xB9, 'inner_inks')
+    emit(0xEA, 0x85, COLUPF)
     absolute(0xB9, 'field2')
-    emit(0x85, PF2, 0xEA, 0x86, COLUPF, 0xEA, 0xB1, ARROW1, 0x85, GRP1)
-    store(gold, COLUPF)
-    emit(0xC8, 0xEA, 0x24, PORTS, 0xC0, 131 - PANEL_TOP, 0x86, COLUPF, 0x85, WSYNC)
+    emit(0x85, PF2, 0xEA, 0x86, COLUPF, 0xB1, ARROW1, 0x85, GRP1)
+    absolute(0xB9, 'inner_inks')
+    emit(0x85, COLUPF, 0xC8, 0xEA, 0x24, PORTS, 0xC0, 131 - PANEL_TOP, 0x86, COLUPF, 0x85, WSYNC)
     branch(0xD0, 'ring')
 
     mark('case_bottom')
@@ -313,17 +348,24 @@ def joystick_ports_cart():
     emit(0, 1, 2, 0, 3, 5, 7, 3, 4, 6, 8, 4, 0, 1, 2, 0)
     page_table('field1', [left for left, _ in field])
     page_table('field2', [right for _, right in field])
-    page_table('fire_mask', [2 if width else 0 for width in fire_width])
-    page_table('fire_size', [0x20 if width <= 4 else 0x30 for width in fire_width])
+    page_table('button_up', button_up)
+    page_table('button_down', button_down)
+    page_table('inner_inks', inner_inks)
     for i, (_, sprite) in enumerate(sprites):
         page_table(f'sprite_{i}', sprite)
     for name, shift in (('arrow_lo', 0), ('arrow_hi', 8)):
         mark(name)
         emit(*((cart.labels[f'sprite_{i}'] >> shift) & 255 for i in range(len(sprites))))
     mark('arrow_x')
-    emit(*(x + 2 for x, _ in sprites))
+    emit(*(x + 3 for x, _ in sprites))
     return cart.binary()
 
 
 if __name__ == '__main__':
-    Path(sys.argv[1]).write_bytes(joystick_ports_cart())
+    data = joystick_ports_cart()
+    Path(sys.argv[1]).write_bytes(data)
+    if len(sys.argv) == 3:
+        lines = ['    ' + ', '.join(f'0x{value:02x}' for value in data[i:i + 16]) + ','
+                 for i in range(0, len(data), 16)]
+        header = '#pragma once\n#include <stdint.h>\nstatic const uint8_t joystickPortsCart[] = {\n'
+        Path(sys.argv[2]).write_text(header + '\n'.join(lines) + '\n};\n', encoding='ascii')

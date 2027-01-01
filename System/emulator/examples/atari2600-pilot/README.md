@@ -1,12 +1,12 @@
 # Atari 2600 Windows pilot
 
-The Aquarius+ Windows x64 plug-in starts with a cartridge picker and includes the original 4 KiB **Joystick Check** cartridge. It reads raw Atari 2600 cartridges with the sizes and mappers below. The standalone program runs the built-in cartridge. The machines share a 6507 CPU implementation. The plug-in scales each 160-pixel-wide picture into a 640×480 canvas using four-bit VGA color levels. NTSC capture starts at the first unblanked scanline and retains up to 264 lines, including blank lines between visible sections.
+The Aquarius+ Windows x64 plug-in starts with a cartridge picker and includes the original 4 KiB **Joystick Ports Check** cartridge. It reads raw Atari 2600 cartridges with the sizes and mappers below. The standalone program runs the built-in cartridge. The machines share a 6507 CPU implementation. The plug-in scales each 160-pixel-wide picture into a 640×480 canvas using four-bit VGA color levels. NTSC capture starts at the first unblanked scanline and retains up to 264 lines, including blank lines between visible sections.
 
 This uses the same `floooh/chips` CPU implementation as the C64 pilot. The 6507 address mask is applied on every bus access. The CPU dependency and license are from [floooh/chips at 7ef8776](https://github.com/floooh/chips/tree/7ef8776f637a6424ac615da64de6b968b06de791). [Atari Stella Programmer’s Guide](https://www.atarihq.com/danb/files/stella.pdf) · [Stella emulator documentation](https://stella-emu.github.io/docs/)
 
 ## Reproduce on Windows x64
 
-From `System/emulator/examples/atari2600-pilot`, use Python 3.10 or later, CMake 3.21 or later, and Visual Studio 2022 with the C++ tools. The build generates `Joystick Check.a26` from `MakeJoystickCart.py` and embeds the same cartridge in the two Windows targets.
+From `System/emulator/examples/atari2600-pilot`, use Python 3.10 or later, CMake 3.21 or later, and Visual Studio 2022 with the C++ tools. The build generates `Joystick Ports Check.a26` from `MakeJoystickPortsCheckCart.py` and embeds it in both Windows targets. The FPGA build uses the same cartridge and artwork.
 
 ```powershell
 cmake -S . -B build -G 'Visual Studio 17 2022' -A x64
@@ -34,13 +34,16 @@ Follow the developer or signing steps in `System/emulator/CORE_PLUGINS.md`. Moun
 
 Put raw cartridge files in `roms`, beside the core's `.aqx` and `.core` files. The worker accesses files through the emulator's UART broker. The manifest starts the worker in the selected core's folder, so the picker follows the package if you rename the folder. You can nest subfolders under `roms`. **Up one folder** aligns with the current path and stops at `roms`. Folders and cartridges are indented one character from the path. On long paths, the picker abbreviates earlier levels to show as many complete folder names as fit. The ROM files are data and can be added after the plug-in is signed.
 
-The packager generates **TIA Audio Check.a26**, **Joystick Ports Check.a26**, **Playfield Timing Check.a26**, and both [COLOR test cartridges](#ntsc-and-pal-color-charts) in `roms`. **Joystick Check** is built into the plug-in. The packager puts [CONTROLS.TXT](CONTROLS.TXT) beside `go2600.aqx` for quick reference.
+The packager generates **TIA Audio Check.a26**, **Joystick Ports Check.a26**, **Playfield Timing Check.a26**, and both [COLOR test cartridges](#ntsc-and-pal-color-charts) in `roms`. Choose **Joystick Ports Check (built in)** in the selector to use the tester without loading a cartridge file. The packager puts [CONTROLS.TXT](CONTROLS.TXT) beside `go2600.aqx` for quick reference.
 
 - Use **Up/Down** or **Page Up/Page Down** to browse and **X** or **Enter** to load a cartridge or open a folder.
 - Press **R** during play to reopen the picker or **Z** in the picker to resume the current cartridge.
 - The Windows emulator assigns the first two SDL gamepads to the left and right joystick ports. Use the D-pad or left stick for directions and **A** for fire. Player 1 can open the Cartridge Selector with **View/Back**, move with **Up/Down**, open with **A**, and resume with **B**. Disconnecting a gamepad releases its inputs and leaves the other player in their original port.
 - Use the arrows and **Space** for the first joystick. **S** and **1** are momentary Game Select and Game Reset. **C** toggles Color/B&W, and **2** and **3** toggle the left and right difficulty switches. The picker shows the current switches in gold beside `C=`, `2=L Diff`, and `3=R Diff`. They start at Color and B/B and stay set while switching cartridges or resetting within the core session.
-- Press **Tab** during play to pause and show the controls, including the current Color/B&W and difficulty positions. Press **Tab** again to resume. **Ctrl+Tab** opens the Aquarius+ overlay.
+- Press **F12** during play to pause and show the controls, including the current Color/B&W and difficulty positions. Windows and FPGA use the same Help layout, font, and colors. Labels follow the platform and the active cartridge's joystick, paddle, or driving mode. Press **F12** again to resume. **Ctrl+Tab** opens the Aquarius+ overlay.
+- In the tested NTSC and PAL *Night Driver* ROMs, **Left/Right** turn the emulated first paddle and **Space** is the accelerator. The paddle holds its position when you release the arrow keys. A warm reset centers it again. These controls also apply to the *Night Driver* slot in the Atari 4-in-1 prototype. [Atari Night Driver controls](https://atari.com/pages/nightdriver)
+- For the tested Activision NTSC and PAL and CCE *Kaboom!* ROMs, **Left/Right** move the buckets and **Space** is the paddle button. Press **1** to set up a new game, then press **Space** to start the round. The buckets stay in position when you release the direction keys. [Activision’s Kaboom! manual](https://www.atariage.com/manual_html_page.php?SoftwareLabelID=257)
+- The tested NTSC and PAL *Indy 500* ROMs use two independent driving controllers. **Left/Right** turn the first wheel and **Space** accelerates. The two emulator gamepad ports can steer their own cars with Left/Right on the D-pad or stick and accelerate with **A**. To start the one-player Grand Prix time trial, select Game 2 with **S**, then press **1**. [Atari’s Indy 500 manual](https://atariage.com/manual_html_page.php?SoftwareID=1087)
 - In the Windows emulator, choose **System → Reset Aquarius+ (warm)** or **System → Reset Aquarius+ (cold)** to restart the selected cartridge. A reset while the picker is open leaves it open. Press **Z** to see the restarted cartridge. A fresh launch of the core opens the picker. After a rejected load, **Z** returns to the previous cartridge.
 
 | ROM size | Behavior | Files |
@@ -49,6 +52,7 @@ The packager generates **TIA Audio Check.a26**, **Joystick Ports Check.a26**, **
 | 2 KiB | Repeated twice across the 4 KiB cartridge window | `.a26`, `.bin` |
 | 4 KiB | Flat ROM | `.a26`, `.bin` |
 | 8 KiB | Atari F8 and F8SC, Parker Brothers E0, Activision FE | `.a26`, `.bin`, `.f8`, `.f8sc`, `.e0`, `.fe` |
+| 8 KiB | UA Limited UA | `.a26`, `.bin`, `.ua` |
 | 8, 12, or 16 KiB | M Network E7 | `.a26`, `.bin`, `.e7` |
 | 4, 8, 16, 32, or 64 KiB | Tigervision 3F | `.3f`, or `.a26` and `.bin` with automatic detection from 8 KiB |
 | One to seven 8,448-byte tape blocks | Starpath Supercharger (AR) | `.a26`, `.bin`, `.ar` |
@@ -57,8 +61,28 @@ The packager generates **TIA Audio Check.a26**, **Joystick Ports Check.a26**, **
 | 16 KiB | Atari F6 and F6SC | `.f6`, `.f6sc` |
 | 32 KiB | Atari F4 and F4SC | `.f4`, `.f4sc` |
 | 64 KiB | EF and EFSC | `.ef`, `.efsc` |
+| 64 KiB | Dynacom F0 | `.a26`, `.bin`, `.f0` |
+| 64 KiB | Atari 32 in 1 | `.a26`, `.bin`, `.32n`, `.32n1` |
+| 64 KiB | Atari 8 in 1 | `.a26`, `.bin`, `.8n1` |
+| 8 or 16 KiB | 4 in 1 | `.a26`, `.bin`, `.4n1` |
 
 The picker uses the size and contents of a raw `.a26` or `.bin` file to select a mapper. For 8 KiB images, it checks for E0 hotspot accesses across multiple windows before looking for Superchip RAM ports and the common mirrored-call pattern used by FE. The FE check gives precedence to strong F8 hotspot evidence. The picker uses the `EFEF` or `EFSC` tag for 64 KiB images. Mapper-specific extensions select a mapper explicitly and require a matching size. Use `.e0` or `.fe` to select the mapper for an image with an unusual banking pattern. F8, EF, and DPC start in bank 1, FA starts in bank 2, and F6 and F4 start in bank 0. [Stella mapper documentation](https://stella-emu.github.io/docs/index.html)
+
+For a 4 KiB or F8 image with a reset vector of `$0000`, the picker accepts a BRK vector that points into the cartridge. The CPU runs the original image by executing BRK from its power-on TIA read at `$0000`. The picker still waits for a usable picture before replacing the current cartridge.
+
+The 1982 *Racer* prototype starts in bank 0, selected by the checksum of the 8 KiB image. The picker and CPU use the same startup bank for this cartridge, including after a reset. Other F8 cartridges start in bank 1. [Stella cartridge preset](https://github.com/stella-emu/stella/blob/master/src/emucore/DefProps.hxx)
+
+UA starts in bank 0. Reads and writes at `$0220` and `$0240` and their mirrors select banks 0 and 1 while still reaching the TIA or RIOT. The picker recognizes the tested *Funky Fish* and *Pleiades* images by checksum, and `.ua` selects the mapper explicitly. Both images matched the explicit selection through warm and cold resets. [Stella UA implementation](https://github.com/stella-emu/stella/blob/master/src/emucore/CartUA.cxx)
+
+F0 starts in bank 0. Each read or write at `$1FF0` advances one 4 KiB bank and wraps from bank 15 to bank 0. The picker recognizes the tested *MegaBoy* image by checksum, and `.f0` selects the mapper explicitly. The native probe verifies reads, mirrored writes, and wraparound. [Stella F0 implementation](https://github.com/stella-emu/stella/blob/master/src/emucore/CartF0.cxx)
+
+Atari 32 in 1 contains 32 independent 2 KiB games. The picker recognizes the Atari cartridge and console prototype by checksum. Use `.32n` or `.32n1` to select this layout explicitly. Opening the file starts at game 1. Choose **System → Reset Aquarius+ (cold)** to advance to the next game. **Reset Aquarius+ (warm)** restarts the current game, and the Atari **1** key still operates the in-game reset switch. The next game after slot 32 is game 1. [Stella multicart format](https://github.com/stella-emu/stella/blob/master/src/emucore/CartCreator.cxx)
+
+Atari 8 in 1 starts each 8 KiB game in its first 4 KiB bank and permits F8 bank switching within that game. The picker recognizes the tested Supergames prototype by checksum. The cold and warm reset controls use the same multicart behavior as 32 in 1. Cold reset skips a slot whose first bank has a missing or erased reset vector. In the prototype, that takes you from Asteroids to Battlezone because the Centipede slot is corrupt. [MAME 8-in-1 mapper](https://github.com/mamedev/mame/blob/master/src/devices/bus/vcs/rom.cpp#L677) · [MAME prototype entry](https://github.com/mamedev/mame/blob/master/hash/a2600.xml#L355)
+
+The 4-in-1 mapper uses four 2 KiB slots in an 8 KiB image or four 4 KiB slots in a 16 KiB image. The picker automatically recognizes the Atari prototype and both tested Bitcorp releases. Opening the cartridge selects the first slot. Cold reset advances by one slot and wraps after the fourth, while warm reset keeps the current slot. [MAME cartridge entries](https://github.com/mamedev/mame/blob/master/hash/a2600.xml#L317)
+
+During HMOVE, each moving object compares the motion counter against its current motion register. A write such as HMCLR can change the stopping point for an active object. A stopped object waits for the next HMOVE. In the *Racer* steering retest, this removed the brief backwards jumps caused by clearing the registers during the second HMOVE. [Stella's motion counter](https://github.com/stella-emu/stella/blob/master/src/emucore/tia/Player.hxx#L320)
 
 ### E0, FE, and 1 KiB retests
 
@@ -155,7 +179,14 @@ To build original bank-switch tests, run `python -B ./MakeBankingTestCarts.py ./
 
 Load **TIA Audio Check.a26** from the Cartridge Selector. Hold **Left** for the lower tone, **Right** for the higher tone, **Up** for both tones, or **Down** for noise. Hold **Space** with an arrow to reduce its volume. The Windows plug-in mixes the two TIA voices to mono and outputs that mix on both speakers. The diagnostic goes quiet when the arrows are released and after a reset.
 
-**Joystick Ports Check.a26** uses [joytest.png](joytest.png) for the controller artwork. Each controller picture shows all eight directions and fire independently. The top switch bank shows Color/B&W, both difficulty switches, and the momentary Game Select switch. Game Reset redraws the resting display. The 4 KiB ROM renders through the TIA, using four-pixel playfield cells for the cases, hardware sprites for the arrows and lever artwork, and missiles for the fire lights.
+**Joystick Ports Check.a26** shows all eight directions and fire independently on each controller. The top switch bank shows Color/B&W, both difficulty switches, and the momentary Game Select switch. Game Reset redraws the resting display. The 4 KiB ROM uses TIA playfield cells for the cases and sprites for the individual buttons, arrows, and switches. [joytest.png](joytest.png) supplies the colors, switches, and arrows.
+
+Open [joytest-panels.png](joytest-panels.png) to edit the cases and fire buttons. Keep the original 160 × 192 canvas and indexed palette. Coordinates below start at zero.
+
+- The left case repeats on the right. Paint the case, guide, and stick in four-pixel columns aligned to x=0, 4, 8, and so on. The case uses template blue (palette index 81) at x=16–19 and x=60–63, and along the top and bottom. Use either blue for the stick or gold (index 12) for the guide on each interior row. Rows 70–71 repeat row 69 while the sprites are repositioned.
+- The two buttons are separate pixel-precise examples. The idle sprite uses blue at x=21–28 and the pressed sprite uses red (index 34) at x=101–108. Both use y=59–69. Each controller switches independently between those two shapes.
+
+Run `python -B ./MakeJoystickPortsCheckCart.py "./Joystick Ports Check.a26"` to regenerate the cartridge from both PNG files.
 
 **Playfield Timing Check.a26** draws four 48-line bands with different mid-line PF1 write times. The fixed right bar covers native pixels 96–127. The left bar covers 16–47, 28–47, 40–47, then disappears. The two emulators matched the foreground pixel mask after aligning Stella's vertical crop.
 
@@ -167,6 +198,6 @@ The Windows plug-in detects PAL-50 from sustained PAL-length vertical sync inter
 
 The CPU model samples the current bus access after advancing its three color clocks. This corrected the early playfield writes that broke the continuous walls in 2600-Snakes. The foreground mask at a matching frame was checked against Stella 8.0 pre-release build 8005 through Libretro, with palette differences excluded. [Stella source and documentation](https://github.com/stella-emu/stella)
 
-The Windows plug-in recognizes the tested NTSC *Princess Rescue* (32 KiB), *Asteroids* (8 KiB), *Dark Chambers* (16 KiB), and *Frogger II* (8 KiB E0) cartridges by their contents and enables phosphor blending automatically. It retains 60 percent of each preceding displayed color channel so graphics drawn on alternating frames stay visible.
+The Windows plug-in enables phosphor blending for the tested NTSC images of *Princess Rescue*, *Asteroids*, *Dark Chambers*, *Frogger II*, *Star Wars: The Arcade Game*, *Funky Fish*, and *Pleiades*. It retains 60 percent of each preceding displayed color channel so graphics drawn on alternating frames stay visible. This keeps both diagonals of the *Star Wars* aiming reticle and both halves of the *Funky Fish* title visible. [Stella cartridge presets](https://github.com/stella-emu/stella/blob/master/src/emucore/DefProps.hxx)
 
 The signed AppContainer regression covers the built-in joystick cartridge, an external mirrored 2 KiB test, F8/F6/F4, 2600-Snakes, Castle and Drawbridge, reset, and rejection of an unsupported size or wrong mapper extension. For independent ROMs, use the MIT-licensed [2600-Snakes release binary](https://github.com/RobinSergeant/2600-Snakes/blob/master/snakes.bin) and James O'Reilly's Apache-2.0 [Castle and Drawbridge demo](https://github.com/jamesor/atari-2600-examples/blob/master/test-04.asm). The author's Snakes binary is 4 KiB. The castle binary has two duplicate vector bytes beyond the standard 4 KiB window, so the test copy uses its first 4096 bytes.

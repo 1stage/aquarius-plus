@@ -1,4 +1,5 @@
 #include "CartPicker.h"
+#include "atari_help_layout.h"
 #include "VcsVideo.h"
 #include "ovl_font.h"
 
@@ -22,10 +23,14 @@ std::string extension(const std::string &name) {
     return suffix;
 }
 
-VcsMapper explicitMapper(std::string_view suffix) {
+VcsMapper explicitMapper(std::string_view suffix, size_t size = 0) {
     if (suffix == ".f8") return vcsF8;
     if (suffix == ".f6") return vcsF6;
     if (suffix == ".f4") return vcsF4;
+    if (suffix == ".f0") return vcsF0;
+    if (suffix == ".32n" || suffix == ".32n1") return vcs32In1;
+    if (suffix == ".8n1") return vcs8In1;
+    if (suffix == ".4n1") return size == vcsMapperSize(vcs4In1_2K) ? vcs4In1_2K : vcs4In1_4K;
     if (suffix == ".f8sc" || suffix == ".f8s") return vcsF8SC;
     if (suffix == ".f6sc" || suffix == ".f6s") return vcsF6SC;
     if (suffix == ".f4sc" || suffix == ".f4s") return vcsF4SC;
@@ -35,6 +40,7 @@ VcsMapper explicitMapper(std::string_view suffix) {
     if (suffix == ".e0") return vcsE0;
     if (suffix == ".e7") return vcsE7;
     if (suffix == ".fe") return vcsFE;
+    if (suffix == ".ua") return vcsUA;
     if (suffix == ".dpc") return vcsDPC;
     if (suffix == ".ar") return vcsAR;
     if (suffix == ".3f") return vcs3F;
@@ -72,25 +78,27 @@ void row(void *buffer, int pitch, int index, std::string_view label, uint32_t pa
 }
 }
 
-void drawAtariControls(void *buffer, int pitch, uint8_t switches) {
-    const auto line = [&](int index, std::string_view text, uint32_t paper = panelBackground) {
-        row(buffer, pitch, index, text, paper, panelText, 64, 32);
-    };
-    const std::string left = (switches & vcsLeftExpert) ? "A" : "B";
-    const std::string right = (switches & vcsRightExpert) ? "A" : "B";
-    line(5, " Atari 2600 controls", panelHighlight);
-    line(6, "");
-    line(7, " Arrows     Joystick");
-    line(8, " Space      Fire");
-    line(9, " S          Game Select");
-    line(10, " 1          Game Reset");
-    line(11, (switches & vcsColor) ? " C          TV Type (Color)" : " C          TV Type (B/W)");
-    line(12, " 2          Left difficulty (" + left + ")");
-    line(13, " 3          Right difficulty (" + right + ")");
-    line(14, " R/View     Open cartridge selector");
-    line(15, " Ctrl+Tab   Aquarius+ menu");
-    line(16, " System menu has warm/cold reset");
-    line(17, " Tab        Close help", panelHighlight);
+void drawAtariControls(void *buffer, int pitch, uint8_t switches, const Vcs &vcs, bool builtIn) {
+    const unsigned inputMode = vcs.drivingControllers ? 2 : vcs.paddleChargePerCycle ? 1 : 0;
+    const bool blackAndWhite = !(switches & vcsColor);
+    const unsigned cartState = builtIn ? 0 : 1;
+    for (int index = 0; index < atari_help::rows; ++index) {
+        const auto label = atari_help::text(index, inputMode, blackAndWhite, cartState);
+        const bool header = atari_help::header(index);
+        const auto paper = header ? atari_help::headerBackground : atari_help::background;
+        const auto ink = header ? atari_help::headerForeground :
+                         index == atari_help::statusRow ? atari_help::statusForeground : atari_help::foreground;
+        if (index == atari_help::difficultyRow) {
+            std::string settings(label);
+            settings[atari_help::leftDifficulty] = (switches & vcsLeftExpert) ? 'A' : 'B';
+            settings[atari_help::rightDifficulty] = (switches & vcsRightExpert) ? 'A' : 'B';
+            row(buffer, pitch, atari_help::firstTextRow + index, settings, paper, ink,
+                atari_help::panelX, atari_help::columns);
+        } else {
+            row(buffer, pitch, atari_help::firstTextRow + index, label, paper, ink,
+                atari_help::panelX, atari_help::columns);
+        }
+    }
 }
 
 int CartPicker::receive() const {
@@ -248,7 +256,7 @@ CartPicker::Result CartPicker::readCart() {
 
     command(closeFile, file);
     file = -1;
-    const auto hint = explicitMapper(extension(entries[selected - 1].name));
+    const auto hint = explicitMapper(extension(entries[selected - 1].name), received);
     mapper = hint == vcsUnsupported ? vcsDetectMapper(data.data(), received) : hint;
     if (!ok)
         status = "Cannot read this cartridge.";
@@ -302,7 +310,7 @@ void CartPicker::pixels(void *buffer, int pitch, uint8_t switches) const {
     for (size_t i = first; i < first + rows && i <= entries.size(); ++i) {
         std::string name;
         if (i == 0) {
-            name = folders.empty() ? "  Joystick Check (built in)" : " Up one folder";
+            name = folders.empty() ? "  Joystick Ports Check (built in)" : " Up one folder";
         } else {
             const auto &entry = entries[i - 1];
             name = "  " + entry.name;

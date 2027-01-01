@@ -1,0 +1,59 @@
+name: Atari 2600 beta report
+description: Share a test result or report a problem with the Atari 2600 beta.
+title: "[2600 beta] "
+labels: ["atari2600-beta"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For invited Atari 2600 beta testers. Issues on this repository are public.
+        Keep ROM files, private download links, and personal information out of the report.
+        Use the contact in your beta invitation for anything that needs to stay private.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Aquarius+ hardware
+        - Windows x64 emulator
+        - Both
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Build and version
+      description: Enter the Atari 2600 beta build and your Aquarius+ OS or Windows emulator version.
+    validations:
+      required: true
+  - type: input
+    id: cartridge
+    attributes:
+      label: Cartridge or diagnostic
+      description: Give the title and region if known. Enter "Before loading" if no cartridge was involved.
+      placeholder: Pitfall II (NTSC)
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Test result
+      options:
+        - Passed
+        - Unexpected behavior
+        - Could not complete the test
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Test steps and outcome
+      description: Describe what you did, what you expected, and what happened.
+      placeholder: "Example: I pressed R, selected Joystick Ports Check, then pressed Left. The left-panel arrow lit and cleared when I released the key."
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup and screenshots
+      description: Include any relevant board revision, controller or key mappings, display setup, or screenshots.

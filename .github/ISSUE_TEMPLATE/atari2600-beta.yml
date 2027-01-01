@@ -7,6 +7,7 @@ body:
     attributes:
       value: |
         For invited Atari 2600 beta testers. Issues on this repository are public.
+        Give the issue a short title and report one surprise per issue.
         Keep ROM files, private download links, and personal information out of the report.
         Use the contact in your beta invitation for anything that needs to stay private.
   - type: dropdown
@@ -23,37 +24,45 @@ body:
     id: versions
     attributes:
       label: Build and version
-      description: Enter the Atari 2600 beta build and your Aquarius+ OS or Windows emulator version.
+      description: Give the beta build ID from your invitation and your ESP firmware version on hardware or emulator version on Windows.
     validations:
       required: true
   - type: input
     id: cartridge
     attributes:
       label: Cartridge or diagnostic
-      description: Give the title and region if known. Enter "Before loading" if no cartridge was involved.
+      description: Give the title, ROM filename and region (NTSC, PAL or SECAM) if known. Enter "Before loading" if no cartridge was involved.
       placeholder: Pitfall II (NTSC)
     validations:
       required: true
   - type: dropdown
-    id: result
+    id: area
     attributes:
-      label: Test result
+      label: What are you reporting?
+      description: Pick the closest match.
       options:
-        - Passed
-        - Unexpected behavior
-        - Could not complete the test
+        - Install or core switching
+        - Cartridge loading or selector
+        - Controls or controller ports
+        - Video or timing
+        - Audio
+        - Help, resume, or reset
+        - Other unexpected behavior
+        - Interesting result that worked
     validations:
       required: true
   - type: textarea
     id: details
     attributes:
       label: Test steps and outcome
-      description: Describe what you did, what you expected, and what happened.
-      placeholder: "Example: I pressed R, selected Joystick Ports Check, then pressed Left. The left-panel arrow lit and cleared when I released the key."
+      description: |
+        Tell us where you started, the last few actions (including any buttons held or released), what you expected, and what happened.
+        If you tried again, say how often it happened and what cleared it. If you selected Both, give the outcome on each platform.
+      placeholder: "In Plane, I held Right, pressed R, released Right in the selector, then pressed Z. The plane kept drifting right after I resumed. It happened in 2 of 3 tries and cleared when I tapped Right again."
     validations:
       required: true
   - type: textarea
     id: setup
     attributes:
       label: Setup and screenshots
-      description: Include any relevant board revision, controller or key mappings, display setup, or screenshots.
+      description: If relevant, give the controller type and port, custom mappings, board revision, or display setup. A screenshot or short clip is welcome.

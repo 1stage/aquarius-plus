@@ -593,6 +593,7 @@ use work.TIA_NTSCLookups.all;
 entity TIA is
     port(vid_clk: in std_logic;
          clk: in std_logic;
+         core_reset: in std_logic;
          cs: in std_logic;
          r: in std_logic;
          a: in std_logic_vector(5 downto 0);
@@ -714,12 +715,12 @@ architecture arch of TIA is
     signal bk_colu: std_logic_vector(6 downto 0) := "0000000";
     signal bk_colu_reg: std_logic_vector(6 downto 0) := "0000000";
 
-    signal a0_freq: std_logic_vector(4 downto 0);
-    signal a0_ctrl: std_logic_vector(3 downto 0);
+    signal a0_freq: std_logic_vector(4 downto 0) := "00000";
+    signal a0_ctrl: std_logic_vector(3 downto 0) := "0000";
     signal a0_vol: std_logic_vector(3 downto 0) := "0000";
 
-    signal a1_freq: std_logic_vector(4 downto 0);
-    signal a1_ctrl: std_logic_vector(3 downto 0);
+    signal a1_freq: std_logic_vector(4 downto 0) := "00000";
+    signal a1_ctrl: std_logic_vector(3 downto 0) := "0000";
     signal a1_vol: std_logic_vector(3 downto 0) := "0000";
 
     signal wsync: std_logic := '0';
@@ -1092,6 +1093,49 @@ begin
                         m1_resp1 <= d(1);
                     when others => null;
                 end case;
+            end if;
+            -- CPU restart and cartridge replacement start with a clean
+            -- picture even when the new ROM only writes the background color.
+            if core_reset = '1' then
+                pf_gr <= (others => '0');
+                pf_reflect <= '0';
+                pf_score <= '0';
+                pf_priority <= '0';
+                p0_grpnew <= (others => '0');
+                p0_grpold <= (others => '0');
+                p1_grpnew <= (others => '0');
+                p1_grpold <= (others => '0');
+                p0_reflect <= '0';
+                p1_reflect <= '0';
+                p0_vdel <= '0';
+                p1_vdel <= '0';
+                p0_nusiz <= (others => '0');
+                p1_nusiz <= (others => '0');
+                m0_size <= (others => '0');
+                m1_size <= (others => '0');
+                m0_enable <= '0';
+                m1_enable <= '0';
+                m0_resp0 <= '0';
+                m1_resp1 <= '0';
+                bl_ennew <= '0';
+                bl_enold <= '0';
+                bl_vdel <= '0';
+                bl_size <= (others => '0');
+                p0_hmove <= (others => '0');
+                p1_hmove <= (others => '0');
+                m0_hmove <= (others => '0');
+                m1_hmove <= (others => '0');
+                bl_hmove <= (others => '0');
+                p0_colu_reg <= (others => '0');
+                p1_colu_reg <= (others => '0');
+                pf_colu_reg <= (others => '0');
+                bk_colu_reg <= (others => '0');
+                a0_freq <= "00000";
+                a1_freq <= "00000";
+                a0_ctrl <= "0000";
+                a1_ctrl <= "0000";
+                a0_vol <= "0000";
+                a1_vol <= "0000";
             end if;
         end if;
     end process;

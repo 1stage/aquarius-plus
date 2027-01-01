@@ -268,6 +268,13 @@ TIMESPEC TS_tia    = PERIOD "ticker" 3.579545 MHz HIGH 50%;
 TIMESPEC TS_tia_video = FROM "ticker" TO "vclk" TIG;
 TIMESPEC TS_video_tia = FROM "vclk" TO "ticker" TIG;
 
+# The audio sample stays stable for sixteen clk57 cycles. The receiver loads
+# it after two synchronizer stages, so bound the bundled data path separately.
+INST "audio/sample_event_meta*" TNM = audio_event_input;
+INST "audio/latched_sample*" TNM = audio_data_input;
+TIMESPEC TS_tia_audio_event = FROM "ticker" TO "audio_event_input" TIG;
+TIMESPEC TS_tia_audio_data = FROM "ticker" TO "audio_data_input" 20 ns DATAPATHONLY;
+
 # The stock overlay palette has an ESP-clocked write port and an asynchronous
 # read port. VGA samples the palette output on its own pixel clock.
 INST "overlay/palette/*" TNM = overlay_palette_writes;
@@ -276,14 +283,44 @@ TIMESPEC TS_overlay_palette = FROM "overlay_palette_writes" TO "vclk" TIG;
 # ESP input updates enter the first joystick synchronizer stage. The reset
 # synchronizer asserts asynchronously and releases on the TIA clock.
 INST "joystick_meta*" TNM = joystick_sync_input;
+INST "joystick_two_meta*" TNM = joystick_sync_input;
+INST "disc_one_meta*" TNM = joystick_sync_input;
+INST "switches_meta*" TNM = switches_sync_input;
 INST "cartridge_reset/dff*" TNM = cartridge_reset_sync;
 INST "cartridge_reset/reset_out" TNM = cartridge_reset_sync;
 TIMESPEC TS_esp_joystick = FROM "clk57" TO "joystick_sync_input" TIG;
+TIMESPEC TS_esp_switches = FROM "clk57" TO "switches_sync_input" TIG;
 TIMESPEC TS_esp_reset = FROM "clk57" TO "cartridge_reset_sync" TIG;
 
 # Only the first stages of the status synchronizers sample the ESP clock.
 INST "cart_load_sync*" TNM = cartridge_status_sync;
-INST "cart_mirror_sync*" TNM = cartridge_status_sync;
+INST "cart_slot_sync*" TNM = cartridge_status_sync;
+INST "cart_commit_sync*" TNM = cartridge_status_sync;
+INST "cart_mode_meta*" TNM = cartridge_status_sync;
+INST "cart_paddle_meta*" TNM = cartridge_status_sync;
+INST "cart_night_meta*" TNM = cartridge_status_sync;
+INST "last_bank_meta*" TNM = cartridge_status_sync;
+INST "browser_pause_sync*" TNM = cartridge_status_sync;
 INST "help_meta*" TNM = help_status_sync;
+INST "cart_menu/menu_meta*" TNM = browser_status_sync;
+INST "browser/video_list_enable*" TNM = browser_video_enable_sync;
+INST "browser/video_list_active*" TNM = browser_video_active_sync;
+# The browser appends only past the displayed path. The video port reads a
+# stable prefix; the published path length crosses in browser_status_sync.
+INST "browser/video_path_byte*" TNM = browser_path_display;
 TIMESPEC TS_esp_cart_status = FROM "clk57" TO "cartridge_status_sync" TIG;
 TIMESPEC TS_esp_help_status = FROM "clk57" TO "help_status_sync" TIG;
+TIMESPEC TS_esp_browser_status = FROM "clk57" TO "browser_status_sync" TIG;
+TIMESPEC TS_esp_browser_enable = FROM "clk57" TO "browser_video_enable_sync" TIG;
+TIMESPEC TS_esp_browser_active = FROM "vclk" TO "browser_video_active_sync" TIG;
+TIMESPEC TS_esp_browser_path = FROM "clk57" TO "browser_path_display" TIG;
+
+# A synchronized cartridge RAM write event arrives before the SRAM state
+# machine takes its bundled address, data and slot. The console holds the
+# bundle for at least three TIA clocks.
+INST "cart_sram/game_write_meta*" TNM = cart_ram_write_event;
+INST "cart_sram/write_address*" TNM = cart_ram_write_payload;
+INST "cart_sram/write_data*" TNM = cart_ram_write_payload;
+INST "cart_sram/write_slot_latched*" TNM = cart_ram_write_payload;
+TIMESPEC TS_cart_ram_write_event = FROM "ticker" TO "cart_ram_write_event" TIG;
+TIMESPEC TS_cart_ram_write_payload = FROM "ticker" TO "cart_ram_write_payload" 20 ns DATAPATHONLY;

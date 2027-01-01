@@ -39,8 +39,9 @@ class Cartridge:
         return self.code + bytes(0xFFA - len(self.code)) + pack('<HHH', self.origin, self.origin, self.origin)
 
 
-def joystick_cart():
+def joystick_cart(origin=0xF000):
     rom = Cartridge()
+    rom.origin = origin
     put = rom.emit
     jump = rom.branch
     label = rom.place

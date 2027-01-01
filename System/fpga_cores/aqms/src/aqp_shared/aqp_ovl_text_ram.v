@@ -11,7 +11,8 @@ module aqp_ovl_text_ram(
     input  wire  [9:0] rdaddr,
     output reg  [15:0] rddata);
 
-    reg [15:0] mem [0:1023];
+    // The ESP and video sides use independent clocks.
+    (* ram_style = "block" *) reg [15:0] mem [0:1023];
 
     always @(posedge wrclk) if (wren) mem[wraddr] <= wrdata;
     always @(posedge rdclk) rddata <= mem[rdaddr];

@@ -28,6 +28,9 @@ entity A2601 is
 		pause: in std_logic;
 		cart_data: in std_logic_vector(7 downto 0);
 		a: out std_logic_vector(12 downto 0);
+		cart_cycle: out std_logic;
+		cart_read: out std_logic;
+		cart_bus_data: out std_logic_vector(7 downto 0);
 		pa: in std_logic_vector(7 downto 0);
 		pb: in std_logic_vector(7 downto 0);
 		inpt03_chg: out std_logic;
@@ -86,6 +89,9 @@ cpu_ready <= rdy and not pause;
 non_tia_read <= cart_data when cpu_a(12) = '1' else riot_out;
 cpu_in <= tia_out when tia_cs = '1' else non_tia_read;
 tia_in <= cpu_out when read = '0' else non_tia_read;
+cart_cycle <= ph0_en and (cpu_ready or not read);
+cart_read <= read;
+cart_bus_data <= cpu_out when read = '0' else cpu_in;
 
 cpu_A6507: entity work.A6507
 port map(
@@ -119,6 +125,7 @@ TIA: entity work.TIA
 port map(
 	vid_clk    => vid_clk,
 	clk        => clk,
+	core_reset => rst,
 	cs         => tia_cs,
 	r          => read,
 	a          => tia_a,

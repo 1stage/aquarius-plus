@@ -1,14 +1,87 @@
 ATARI 2600 SD TEST
 
 Run go2600.aqx from this directory.
-CART.BIN holds one 2 or 4 KiB cartridge.
-Tab opens or closes Help.
-Arrows move the two mirrored markers.
-Space or X changes the marker color.
-Controller 1 directions and fire work
-through the Aquarius+ controller map.
+On the test card, CART.BIN autoloads
+the two-panel Joystick Ports Check.
+If CART.BIN is unavailable, press Z
+from the selector for the built-in
+copy of Joystick Ports Check.
+R opens the Cartridge Selector in roms.
+Up/Down moves and scrolls the list.
+Enter or X opens the highlighted item.
+Page Up/Down keeps one row in common.
+Down: old last item at the top.
+Up: old first item at the bottom.
+Left or Up one level opens the parent.
+Z resumes the cartridge.
+Use .a26 or .bin for NTSC cartridges.
+Flat 1/2/4 KiB, F8/F6/F4, Superchip,
+FA, E0, FE, Tigervision 3F, E7 and DPC.
+.f8 .f6 .f4 .f8sc .f6sc .f4sc .fa
+.e0 .fe .3f .e7 .dpc override detection.
+Classic DPC accepts 10 KiB + up to 256
+extra bytes. Use NTSC Pitfall II.
+Use .3f for a 4 KiB Tigervision ROM.
+F12 opens or closes Help.
+Arrows and Space or X control Player 1.
+HAND CONTROLLERS
+Disc moves. K1 or K4 fires.
+Player 1 can scroll or go up one level
+with the disc and open with K1 or K4.
+K2 holds Select. K3 holds Reset.
+K5 opens roms/ or resumes the cartridge.
+K6 toggles Left Difficulty on port 1
+or Right Difficulty on port 2.
+Center the disc for keypad shortcuts.
 
+INDY 500 (NTSC)
+Game 1 uses both controller ports.
+Left/Right turn. Space or X accelerates.
+On each hand controller use Left/Right
+on the disc and K1 or K4 to accelerate.
+Keyboard controls the green car (P1).
+Port 2 controls the orange car (P2).
+
+KABOOM! (ACTIVISION NTSC)
+Player 1 Left/Right moves the buckets.
+Press 1, then Space to begin a round.
+On the hand controller use the disc and
+K1 or K4 on port 1. K3 is Game Reset.
+Tap the disc for a small adjustment.
+Release steering to hold position.
+
+NIGHT DRIVER (ATARI NTSC)
+Press 1 for a new race. Left/Right steer.
+Hold Space to accelerate.
+On port 1 use the disc and K1 or K4.
+K3 is Game Reset. Ctrl+Esc centers steering.
+
+C on the keyboard toggles Color/B&W.
+2 and 3 toggle left/right difficulty.
+S is Game Select while held.
+1 is Game Reset while held.
 Ctrl+Esc restarts the active cartridge.
 Ctrl+Tab opens the Aquarius+ overlay.
 Choose Change active core, then
 Aquarius+ (built-in) to return.
+
+TIA AUDIO CHECK
+Use the Aquarius+ audio output.
+Load TIA Audio Check.a26 from roms.
+Left and Right play two different tones.
+Up plays both. Down plays noise.
+Hold Space with a direction for quieter
+sound. Release the direction for silence.
+Help and Cartridge Selector mute audio.
+
+DPC AUDIO CHECK (HARDWARE CHECKS)
+Left, Right and Up play one tone each.
+Down plays all three. Release for silence.
+
+HARDWARE CHECKS
+In roms/Hardware Checks, choose
+Joystick Ports Check.a26 to test both
+pads and the console switches again.
+Playfield Timing Check and Color Test
+(NTSC) check video. TIA Idle Watch
+and the banking checks are here too.

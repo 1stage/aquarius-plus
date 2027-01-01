@@ -42,14 +42,19 @@ architecture Behavioral of audio_argh2600 is
 
 signal w: std_logic;
 signal f_counter : std_logic_vector(4 downto 0) := (others=>'0');
-signal toggled, toggled_next : std_logic;
+signal toggled : std_logic := '0';
+signal toggled_next : std_logic;
 
-signal cnt3, cnt3_next : std_logic_vector(1 downto 0);
+signal cnt3 : std_logic_vector(1 downto 0) := (others => '0');
+signal cnt3_next : std_logic_vector(1 downto 0);
 signal cnt3_ena : std_logic;
 
-signal lfsr4, lfsr4_next : std_logic_vector(3 downto 0);
-signal lfsr5, lfsr5_next : std_logic_vector(4 downto 0);
-signal lfsr9, lfsr9_next : std_logic_vector(8 downto 0);
+signal lfsr4 : std_logic_vector(3 downto 0) := (others => '0');
+signal lfsr5 : std_logic_vector(4 downto 0) := (others => '0');
+signal lfsr9 : std_logic_vector(8 downto 0) := (others => '0');
+signal lfsr4_next : std_logic_vector(3 downto 0);
+signal lfsr5_next : std_logic_vector(4 downto 0);
+signal lfsr9_next : std_logic_vector(8 downto 0);
 signal lfsr4_clk_audio : std_logic;
 signal lfsr4_out, lfsr5_out, lfsr9_out : std_logic;
 signal lfsr5_edge : std_logic;

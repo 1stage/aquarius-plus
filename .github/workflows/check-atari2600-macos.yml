@@ -55,10 +55,13 @@ jobs:
         run: |
           candidate="$RUNNER_TEMP/atari2600-macos-candidate"
           mkdir "$candidate"
-          ditto build/macos/AquariusPlusEmu.app "$candidate/AquariusPlusEmu.app"
+          cp -RP build/macos/AquariusPlusEmu.app "$candidate/AquariusPlusEmu.app"
+          test -L "$candidate/AquariusPlusEmu.app/Contents/Frameworks/SDL2.framework/SDL2"
+          test -L "$candidate/AquariusPlusEmu.app/Contents/Frameworks/SDL2.framework/Versions/Current"
           cp build/macos/examples/atari2600-pilot/2600.dylib "$candidate/2600.dylib"
           git rev-parse HEAD > "$candidate/source-revision.txt"
-          ditto -c -k --sequesterRsrc --keepParent "$candidate" "$candidate.zip"
+          cd "$RUNNER_TEMP"
+          /usr/bin/zip -qry atari2600-macos-candidate.zip atari2600-macos-candidate
       - name: Exercise signed package approval on macOS
         run: |
           key_dir=$(mktemp -d "$RUNNER_TEMP/aqplus-approval-check.XXXXXX")

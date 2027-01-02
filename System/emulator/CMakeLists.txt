@@ -155,10 +155,11 @@ if (APPLE)
 
     add_custom_command(
         TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
-        COMMAND rm -rf ${CMAKE_BINARY_DIR}/AquariusPlusEmu.app
-        COMMAND cp -r ${CMAKE_CURRENT_SOURCE_DIR}/macos/AquariusPlusEmu.app ${CMAKE_BINARY_DIR}
-        COMMAND mkdir -p ${CMAKE_BINARY_DIR}/AquariusPlusEmu.app/Contents/MacOS/
-        COMMAND cp ${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME} ${CMAKE_BINARY_DIR}/AquariusPlusEmu.app/Contents/MacOS/aquarius_emu
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CMAKE_BINARY_DIR}/AquariusPlusEmu.app"
+        COMMAND cp -RP "${CMAKE_CURRENT_SOURCE_DIR}/macos/AquariusPlusEmu.app" "${CMAKE_BINARY_DIR}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/AquariusPlusEmu.app/Contents/MacOS"
+        COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:${CMAKE_PROJECT_NAME}>" "${CMAKE_BINARY_DIR}/AquariusPlusEmu.app/Contents/MacOS/aquarius_emu"
+        VERBATIM
     )
 
     option(AQPLUS_BUILD_ATARI2600_PLUGIN "Build the local macOS Atari 2600 developer module" OFF)

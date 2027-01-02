@@ -25,7 +25,7 @@ jobs:
           printf '%s' "$APPROVAL_PUBLIC_KEY" | base64 -D > "$public_key"
           cmake -S System/emulator -B build/macos -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DAQPLUS_BUILD_ATARI2600_PLUGIN=ON \
-            -DAQPLUS_MARK_TEST_BUILD=ON \
+            -DAQPLUS_MARK_TEST_BUILD=ON -DAQPLUS_TEST_GUEST_VERSION=V1.8 \
             -DAQPLUS_PLUGIN_APPROVAL_KEY="$public_key"
           cmake --build build/macos
       - name: Verify the app, SD layout, and plug-in ABI
@@ -64,7 +64,7 @@ jobs:
           key_dir=$(mktemp -d "$RUNNER_TEMP/aqplus-approval-check.XXXXXX")
           openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$key_dir/private.pem"
           openssl pkey -in "$key_dir/private.pem" -pubout -outform DER -out "$key_dir/public.der"
-          cmake -S System/emulator -B build/macos -DAQPLUS_MARK_TEST_BUILD=ON \
+          cmake -S System/emulator -B build/macos -DAQPLUS_MARK_TEST_BUILD=ON -DAQPLUS_TEST_GUEST_VERSION=V1.8 \
             -DAQPLUS_PLUGIN_APPROVAL_KEY="$key_dir/public.der"
           cmake --build build/macos
           python3 System/emulator/examples/atari2600-pilot/CheckMacSignedCore.py \

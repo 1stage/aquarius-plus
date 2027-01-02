@@ -26,8 +26,8 @@ jobs:
           test -x "$app"
           test -s "$build/atari2600-sd/cores/2600/2600.core"
           test -d "$build/atari2600-sd/roms"
-          lipo -verify_arch x86_64 arm64 "$app"
-          lipo -verify_arch x86_64 arm64 "$plugin"
+          lipo "$app" -verify_arch x86_64 arm64
+          lipo "$plugin" -verify_arch x86_64 arm64
           python3 - "$plugin" <<'PY'
           from ctypes import CDLL, POINTER, c_uint32
           from pathlib import Path

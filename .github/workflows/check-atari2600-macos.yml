@@ -1,0 +1,43 @@
+name: Check Atari 2600 on macOS
+
+on:
+  push:
+    branches:
+      - atari2600-macos-pilot
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the emulator and Atari 2600 plug-in
+        run: |
+          cmake -S System/emulator -B build/macos -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DAQPLUS_BUILD_ATARI2600_PLUGIN=ON
+          cmake --build build/macos
+      - name: Verify the app, SD layout, and plug-in ABI
+        run: |
+          build=build/macos
+          app="$build/AquariusPlusEmu.app/Contents/MacOS/aquarius_emu"
+          plugin="$build/examples/atari2600-pilot/2600.dylib"
+          test -x "$app"
+          test -s "$build/atari2600-sd/cores/2600/2600.core"
+          test -d "$build/atari2600-sd/roms"
+          lipo -verify_arch x86_64 arm64 "$app"
+          lipo -verify_arch x86_64 arm64 "$plugin"
+          python3 - "$plugin" <<'PY'
+          from ctypes import CDLL, POINTER, c_uint32
+          from pathlib import Path
+          import sys
+
+          module = CDLL(str(Path(sys.argv[1]).resolve()))
+          entry = module.aqplus_get_core_plugin
+          entry.argtypes = (c_uint32,)
+          entry.restype = POINTER(c_uint32)
+          assert entry(1)[0] == 1
+          assert not entry(0)
+          print('Loaded the Atari 2600 module and checked its ABI entry point.')
+          PY

@@ -3,15 +3,7 @@
 #include "Common.h"
 #include "DisplayOverlay/Menu.h"
 #include "FPGA.h"
-
-struct GamePadData {
-    int8_t   lx, ly;
-    int8_t   rx, ry;
-    uint8_t  lt, rt;
-    uint16_t buttons;
-};
-
-static_assert(sizeof(GamePadData) == 8);
+#include "HID/GameCtrl.h"
 
 enum class FpgaCoreType {
     AquariusPlus = 1,

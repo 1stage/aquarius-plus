@@ -151,6 +151,18 @@ if (APPLE)
         COMMAND mkdir -p ${CMAKE_BINARY_DIR}/AquariusPlusEmu.app/Contents/MacOS/
         COMMAND cp ${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME} ${CMAKE_BINARY_DIR}/AquariusPlusEmu.app/Contents/MacOS/aquarius_emu
     )
+
+    option(AQPLUS_BUILD_ATARI2600_PLUGIN "Build the local macOS Atari 2600 developer module" OFF)
+    if (AQPLUS_BUILD_ATARI2600_PLUGIN)
+        add_subdirectory(examples/atari2600-pilot EXCLUDE_FROM_ALL)
+        add_dependencies(${CMAKE_PROJECT_NAME} a26d)
+
+        set(atari_sd "${CMAKE_CURRENT_BINARY_DIR}/atari2600-sd")
+        file(MAKE_DIRECTORY "${atari_sd}/roms" "${atari_sd}/cores/2600")
+        # The emulator dispatches by filename. This marker is only for the local test SD.
+        file(GENERATE OUTPUT "${atari_sd}/cores/2600/2600.core" CONTENT "Atari 2600 macOS emulator marker\n")
+        file(GENERATE OUTPUT "${atari_sd}/cores/2600/2600.coreinfo" CONTENT "Atari 2600\n")
+    endif()
 endif()
 
 if (MSVC)

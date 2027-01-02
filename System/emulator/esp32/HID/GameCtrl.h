@@ -1,5 +1,19 @@
 #pragma once
 
+#include <stdint.h>
+
+struct GamePadData {
+    int8_t   lx, ly;
+    int8_t   rx, ry;
+    uint8_t  lt, rt;
+    uint16_t buttons;
+};
+
+static_assert(sizeof(GamePadData) == 8);
+
+// Aquarius+ core-info flag for the existing CMD_WRITE_GAMEPAD1/2 reports.
+constexpr uint8_t coreFlagGamepadReports = 1 << 5;
+
 enum GameCtrlBtnIdx {
     GCB_A_IDX          = 0,
     GCB_B_IDX          = 1,

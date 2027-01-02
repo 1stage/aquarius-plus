@@ -139,7 +139,16 @@ if (LINUX)
 endif()
 
 if (APPLE)
-    target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/macos/AquariusPlusEmu.app/Contents/Frameworks/SDL2.framework)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+        fpga_cores/worker/PackageApprovalMac.cpp
+        ${CMAKE_SOURCE_DIR}/macos/AquariusPlusEmu.app/Contents/Frameworks/SDL2.framework
+    )
+    find_library(AQPLUS_SECURITY_FRAMEWORK Security REQUIRED)
+    find_library(AQPLUS_COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
+    target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE
+        "${AQPLUS_SECURITY_FRAMEWORK}"
+        "${AQPLUS_COREFOUNDATION_FRAMEWORK}"
+    )
     target_compile_options(${CMAKE_PROJECT_NAME} PRIVATE -F${CMAKE_SOURCE_DIR}/macos/AquariusPlusEmu.app/Contents/Frameworks)
     target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/macos/AquariusPlusEmu.app/Contents/Frameworks/SDL2.framework/Headers)
     target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -F${CMAKE_CURRENT_SOURCE_DIR}/macos/AquariusPlusEmu.app/Contents/Frameworks -framework SDL2 -Wl,-rpath,@executable_path/../Frameworks/)
@@ -185,6 +194,12 @@ if (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     )
     target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE bcrypt crypt32 advapi32 ole32 userenv)
 
+    add_executable(aqplus-core-worker fpga_cores/worker/Main.cpp)
+    target_link_libraries(aqplus-core-worker PRIVATE advapi32)
+    add_dependencies(${CMAKE_PROJECT_NAME} aqplus-core-worker)
+endif()
+
+if (APPLE OR (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8))
     set(AQPLUS_PLUGIN_APPROVAL_KEY "" CACHE FILEPATH "DER SubjectPublicKeyInfo for approved core packages")
     if (AQPLUS_PLUGIN_APPROVAL_KEY)
         file(SIZE "${AQPLUS_PLUGIN_APPROVAL_KEY}" keySize)
@@ -198,10 +213,6 @@ if (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
         target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
         target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE AQPLUS_HAS_PLUGIN_APPROVAL_KEY)
     endif()
-
-    add_executable(aqplus-core-worker fpga_cores/worker/Main.cpp)
-    target_link_libraries(aqplus-core-worker PRIVATE advapi32)
-    add_dependencies(${CMAKE_PROJECT_NAME} aqplus-core-worker)
 endif()
 
 option(AQPLUS_BUILD_AQMS_PLUGIN "Build the Windows AQMS example plugin" OFF)

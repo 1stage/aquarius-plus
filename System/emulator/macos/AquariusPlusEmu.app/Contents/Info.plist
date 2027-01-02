@@ -22,6 +22,8 @@
         <string>#VERSION#</string>
         <key>CFBundleSignature</key>
         <string>????</string>
+        <key>SDL_FILESYSTEM_BASE_DIR_TYPE</key>
+        <string>parent</string>
         <key>NSPrincipalClass</key>
         <string>NSApplication</string>
         <key>NSHighResolutionCapable</key>

@@ -6,6 +6,10 @@
 
 #include <SDL.h>
 #include <algorithm>
+#include <array>
+#include <cstring>
+#include <fstream>
+#include <utility>
 #include <filesystem>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -13,19 +17,33 @@
 #include <windows.h>
 #endif
 
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+#if (defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))) || defined(__APPLE__)
 #include "worker/PackageApproval.h"
+#endif
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
 std::shared_ptr<EmuState> startCoreWorker(const std::filesystem::path &dll, const std::string &startingDirectory);
 #endif
 
 namespace {
+thread_local UartProtocol *activePluginUart = nullptr;
+
+struct ScopedPluginUart {
+    explicit ScopedPluginUart(UartProtocol *uart) : previous(std::exchange(activePluginUart, uart)) {}
+    ~ScopedPluginUart() { activePluginUart = previous; }
+    UartProtocol *previous;
+};
+
+UartProtocol *pluginUart() {
+    return activePluginUart ? activePluginUart : UartProtocol::instance();
+}
+
 const AqplusCoreHost host = {
-    [](int control) { return control ? UartProtocol::instance()->readCtrl() : UartProtocol::instance()->readData(); },
+    [](int control) { return control ? pluginUart()->readCtrl() : pluginUart()->readData(); },
     [](int control, uint8_t value) {
         if (control)
-            UartProtocol::instance()->writeCtrl(value);
+            pluginUart()->writeCtrl(value);
         else
-            UartProtocol::instance()->writeData(value);
+            pluginUart()->writeData(value);
     },
 };
 
@@ -36,17 +54,25 @@ struct UnloadModule {
 using Module = std::unique_ptr<void, UnloadModule>;
 namespace fs = std::filesystem;
 
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+#if (defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))) || defined(__APPLE__)
 bool isWithin(const fs::path &directory, const fs::path &file) {
     const auto ends = std::mismatch(directory.begin(), directory.end(), file.begin(), file.end());
     return ends.first == directory.end() && ends.second != file.end();
 }
 
 struct PackagePlugin {
-    fs::path dll;
+    fs::path library;
     CoreWorker::ApprovedFile approvedFile;
     std::string startingDirectory;
 };
+
+#ifdef __APPLE__
+constexpr char platform[] = "macos-universal";
+constexpr char libraryExtension[] = ".dylib";
+#else
+constexpr char platform[] = "windows-x64";
+constexpr char libraryExtension[] = ".dll";
+#endif
 
 PackagePlugin resolvePackagePlugin(const char *devRoot, const std::string &name, const std::string &requestedPath) {
     std::string sdPath;
@@ -98,7 +124,7 @@ PackagePlugin resolvePackagePlugin(const char *devRoot, const std::string &name,
     const auto core = cJSON_GetObjectItemCaseSensitive(manifest.get(), "core");
     const auto abi = cJSON_GetObjectItemCaseSensitive(manifest.get(), "pluginAbi");
     const auto plugins = cJSON_GetObjectItemCaseSensitive(manifest.get(), "plugins");
-    const auto hostPlugin = cJSON_GetObjectItemCaseSensitive(plugins, "windows-x64");
+    const auto hostPlugin = cJSON_GetObjectItemCaseSensitive(plugins, platform);
     const auto path = cJSON_GetObjectItemCaseSensitive(hostPlugin, "path");
     const auto workingDirectory = cJSON_GetObjectItemCaseSensitive(hostPlugin, "sdWorkingDirectory");
     if (!cJSON_IsNumber(schema) || schema->valuedouble != 1 || !cJSON_IsString(core) || name != core->valuestring ||
@@ -116,25 +142,25 @@ PackagePlugin resolvePackagePlugin(const char *devRoot, const std::string &name,
     }
 
     const auto relative = fs::u8path(path->valuestring);
-    if (relative.has_root_path() || relative.extension() != ".dll")
+    if (relative.has_root_path() || relative.extension() != libraryExtension)
         return {};
     for (const auto &component : relative) {
         if (component == ".." || component == ".")
             return {};
     }
 
-    const auto dll = fs::canonical(emulatorDirectory / relative, error);
-    if (error || !isWithin(emulatorDirectory, dll) || !fs::is_regular_file(dll, error))
+    const auto library = fs::canonical(emulatorDirectory / relative, error);
+    if (error || !isWithin(emulatorDirectory, library) || !fs::is_regular_file(library, error))
         return {};
 
     if (devRoot)
-        return {dll, {}, std::move(startingDirectory)};
+        return {library, {}, std::move(startingDirectory)};
 
     const auto coreHash = cJSON_GetObjectItemCaseSensitive(manifest.get(), "coreSha256");
     const auto launcher = cJSON_GetObjectItemCaseSensitive(manifest.get(), "launcher");
     const auto launcherHash = cJSON_GetObjectItemCaseSensitive(manifest.get(), "launcherSha256");
-    const auto dllHash = cJSON_GetObjectItemCaseSensitive(hostPlugin, "sha256");
-    if (!cJSON_IsString(coreHash) || !cJSON_IsString(launcher) || !cJSON_IsString(launcherHash) || !cJSON_IsString(dllHash) ||
+    const auto libraryHash = cJSON_GetObjectItemCaseSensitive(hostPlugin, "sha256");
+    if (!cJSON_IsString(coreHash) || !cJSON_IsString(launcher) || !cJSON_IsString(launcherHash) || !cJSON_IsString(libraryHash) ||
         strchr(launcher->valuestring, ':'))
         return {};
 
@@ -152,8 +178,17 @@ PackagePlugin resolvePackagePlugin(const char *devRoot, const std::string &name,
         !CoreWorker::verifyFile(launcherPath, launcherHash->valuestring))
         return {};
 
-    const auto verifiedDll = CoreWorker::verifyFile(dll, dllHash->valuestring);
-    return verifiedDll ? PackagePlugin{dll, verifiedDll, std::move(startingDirectory)} : PackagePlugin{};
+#ifdef __APPLE__
+    auto staged = CoreWorker::stageVerifiedPlugin(library, libraryHash->valuestring);
+    if (!staged.hold)
+        return {};
+    return {std::move(staged.path), std::move(staged.hold), std::move(startingDirectory)};
+#else
+    auto verified = CoreWorker::verifyFile(library, libraryHash->valuestring);
+    if (!verified)
+        return {};
+    return {library, std::move(verified), std::move(startingDirectory)};
+#endif
 }
 #endif
 
@@ -199,28 +234,38 @@ Module openPluginModule(const std::filesystem::path &path) {
 
 class PluginEmuState : public EmuState {
 public:
-    PluginEmuState(Module module, const AqplusCorePlugin *api)
-        : module(std::move(module)), api(api), core(api->create(&host)) {}
+    PluginEmuState(Module module, const AqplusCorePlugin *api, std::unique_ptr<UartProtocol> uart)
+        : module(std::move(module)), api(api), uart(std::move(uart)) {
+        const ScopedPluginUart scope(this->uart.get());
+        core = api->create(&host);
+    }
 
     ~PluginEmuState() override {
         if (core)
-            api->destroy(core);
+            call(api->destroy);
     }
 
     bool ready() const { return core != nullptr; }
-    void reset(bool cold) override { api->reset(core, cold); }
-    void emulateFrame(int16_t *audio, unsigned frames) override { api->emulate_frame(core, audio, frames); }
-    void getVideoSize(int &width, int &height) override { api->get_video_size(core, &width, &height); }
-    void getPixels(void *pixels, int pitch) override { api->get_pixels(core, pixels, pitch); }
-    void spiSel(bool selected) override { api->spi_select(core, selected); }
-    void spiTx(const void *data, size_t size) override { api->spi_write(core, data, size); }
-    void spiRx(void *data, size_t size) override { api->spi_read(core, data, size); }
+    void reset(bool cold) override { call(api->reset, cold); }
+    void emulateFrame(int16_t *audio, unsigned frames) override { call(api->emulate_frame, audio, frames); }
+    void getVideoSize(int &width, int &height) override { call(api->get_video_size, &width, &height); }
+    void getPixels(void *pixels, int pitch) override { call(api->get_pixels, pixels, pitch); }
+    void spiSel(bool selected) override { call(api->spi_select, selected); }
+    void spiTx(const void *data, size_t size) override { call(api->spi_write, data, size); }
+    void spiRx(void *data, size_t size) override { call(api->spi_read, data, size); }
     void dbgMenu() override {}
     void dbgWindows() override {}
 
 private:
+    template <typename Callback, typename... Args>
+    void call(Callback callback, Args... args) const {
+        const ScopedPluginUart scope(uart.get());
+        callback(core, args...);
+    }
+
     Module module;
     const AqplusCorePlugin *api;
+    std::unique_ptr<UartProtocol> uart;
     void *core;
 };
 }
@@ -232,17 +277,35 @@ std::shared_ptr<EmuState> loadCorePlugin(const std::string &name, const std::str
     if ((packageRoot && *packageRoot) || !legacyRoot || !*legacyRoot) {
         // Explicit developer roots permit unsigned test packages. Normal launches require approval.
         const auto package = resolvePackagePlugin(packageRoot && *packageRoot ? packageRoot : nullptr, name, requestedPath);
-        if (package.dll.empty()) {
+        if (package.library.empty()) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "No eligible core package found for %s", name.c_str());
             return nullptr;
         }
-        auto state = startCoreWorker(package.dll, package.startingDirectory);
+        auto state = startCoreWorker(package.library, package.startingDirectory);
         if (!state)
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Cannot start the core worker for %s", name.c_str());
         return state;
     }
 #endif
-    const auto path = resolveLegacyPlugin(name);
+    fs::path path;
+    std::unique_ptr<UartProtocol> uart;
+#ifdef __APPLE__
+    // Keep the private verified copy through dlopen and initialization.
+    CoreWorker::ApprovedFile approvedFile;
+    const char *legacyRoot = SDL_getenv("AQPLUS_EMU_PLUGIN_DIR");
+    if (!legacyRoot || !*legacyRoot) {
+        auto package = resolvePackagePlugin(nullptr, name, requestedPath);
+        if (package.library.empty()) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "No eligible signed core package found for %s", name.c_str());
+            return nullptr;
+        }
+        path = std::move(package.library);
+        approvedFile = std::move(package.approvedFile);
+        uart = UartProtocol::createForCoreWorker(package.startingDirectory);
+    }
+#endif
+    if (path.empty())
+        path = resolveLegacyPlugin(name);
     if (path.empty())
         return nullptr;
 
@@ -261,7 +324,7 @@ std::shared_ptr<EmuState> loadCorePlugin(const std::string &name, const std::str
         return nullptr;
     }
 
-    auto state = std::make_shared<PluginEmuState>(std::move(module), api);
+    auto state = std::make_shared<PluginEmuState>(std::move(module), api, std::move(uart));
     if (!state->ready()) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Core plugin initialization failed for %s", name.c_str());
         return nullptr;

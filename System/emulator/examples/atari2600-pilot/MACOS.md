@@ -2,7 +2,13 @@
 
 This developer build runs the Atari 2600 core inside the Aquarius+ emulator. The build produces a universal app and plug-in for Apple silicon and Intel Macs. Use the generated test SD folder with the emulator only. Its `2600.core` file is a marker for the local plug-in loader. Physical Aquarius+ hardware needs an FPGA bitstream.
 
-## Build
+## Test the signed ZIP
+
+Extract the whole test ZIP and keep the app beside its `sdcard` folder. Open **AquariusPlusEmu.app** from Finder. The beta has its own settings folder. If the emulator has no SD folder mounted, choose **System > Select SD card directory** and select the extracted `sdcard`.
+
+From Aquarius+ BASIC, press **Control+Tab**, choose **Change active core**, select **Atari 2600**, and confirm. Try **Joystick Ports Check (built in)** first. Copy your Alice cartridge into `sdcard/cores/2600/roms/` and select it in the cartridge picker. The app checks the package signature and hashes during normal loading.
+
+## Build locally
 
 Install the Xcode Command Line Tools with `xcode-select --install` if you need them. With Homebrew installed, run the following in Terminal.
 

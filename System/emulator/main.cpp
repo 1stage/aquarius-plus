@@ -10,9 +10,14 @@
 #include <cstdlib>
 #include <filesystem>
 
+#if defined(__APPLE__) && defined(AQPLUS_MARK_TEST_BUILD)
+#include "EmuState.h"
+#include "VFS.h"
+
+std::shared_ptr<EmuState> loadCorePlugin(const std::string &name, const std::string &requestedPath);
+#endif
+
 int main(int argc, char *argv[]) {
-    std::string basePath = SDL_GetBasePath();
-    stripTrailingSlashes(basePath);
 
     // Get app data path
     std::string appDataPath;
@@ -31,7 +36,11 @@ int main(int argc, char *argv[]) {
         std::string homeDir = getpwuid(getuid())->pw_dir;
         appDataPath         = homeDir + "/.config";
         mkdir(appDataPath.c_str(), 0755);
+#if defined(__APPLE__) && defined(AQPLUS_MARK_TEST_BUILD)
+        appDataPath += "/AquariusPlusEmu-MacBeta";
+#else
         appDataPath += "/AquariusPlusEmu";
+#endif
         mkdir(appDataPath.c_str(), 0755);
     }
 #else
@@ -43,7 +52,11 @@ int main(int argc, char *argv[]) {
         CoTaskMemFree(path);
 
         appDataPath = path2;
+#if defined(__APPLE__) && defined(AQPLUS_MARK_TEST_BUILD)
+        appDataPath += "/AquariusPlusEmu-MacBeta";
+#else
         appDataPath += "/AquariusPlusEmu";
+#endif
         mkdir(appDataPath.c_str());
     }
 #endif
@@ -52,12 +65,29 @@ int main(int argc, char *argv[]) {
     auto config = Config::instance();
     config->init(appDataPath);
 
+#ifdef __APPLE__
+    if (config->sdCardPath.empty()) {
+        std::unique_ptr<char, decltype(&SDL_free)> appDirectory(SDL_GetBasePath(), SDL_free);
+        if (appDirectory) {
+            const auto bundledSd = std::filesystem::u8path(appDirectory.get()) / "sdcard";
+            std::error_code error;
+            if (std::filesystem::is_directory(bundledSd, error))
+                config->sdCardPath = bundledSd.u8string();
+        }
+    }
+#endif
+
     std::string typeInStr;
+    const char *options = "hu:t:";
+#if defined(__APPLE__) && defined(AQPLUS_MARK_TEST_BUILD)
+    options = "hu:t:v:";
+    std::string verifyCore;
+#endif
 
     int  opt;
     bool paramsOk = true;
     bool showHelp = false;
-    while ((opt = getopt(argc, argv, "hu:t:")) != -1) {
+    while ((opt = getopt(argc, argv, options)) != -1) {
         if (opt == '?' || opt == ':') {
             paramsOk = false;
             break;
@@ -80,6 +110,9 @@ int main(int argc, char *argv[]) {
 #endif
                 break;
             }
+#if defined(__APPLE__) && defined(AQPLUS_MARK_TEST_BUILD)
+            case 'v': verifyCore = optarg; break;
+#endif
             case 't': {
                 const char *p = optarg;
                 while (*p) {
@@ -108,8 +141,26 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "-u <path>   SD card base path (default: %s)\n", config->sdCardPath.c_str());
         fprintf(stderr, "-t <string> Type in string.\n");
         fprintf(stderr, "\n");
+#if defined(__APPLE__) && defined(AQPLUS_MARK_TEST_BUILD)
+        fprintf(stderr, "-v <path>   Verify and start a signed core on the mounted SD card.\n");
+#endif
         exit(1);
     }
+
+#if defined(__APPLE__) && defined(AQPLUS_MARK_TEST_BUILD)
+    if (!verifyCore.empty()) {
+        setSDCardPath(config->sdCardPath);
+        const auto name = std::filesystem::u8path(verifyCore).filename().u8string();
+        auto core = loadCorePlugin(name, verifyCore);
+        if (!core)
+            return 1;
+        core->reset(true);
+        core->emulateFrame(nullptr, 0);
+        int width = 0, height = 0;
+        core->getVideoSize(width, height);
+        return width > 0 && height > 0 ? 0 : 1;
+    }
+#endif
 
     UI::instance()->start(typeInStr);
     config->save();

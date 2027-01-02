@@ -24,7 +24,11 @@ body:
     id: versions
     attributes:
       label: Build and version
-      description: Give the beta build ID from your invitation and your ESP firmware version on hardware or emulator version on Windows.
+      description: |
+        Give the beta build ID from your invitation.
+        On hardware, give the Aquarius+ System version shown at startup, for example V1.8a. To look it up from BASIC, press Ctrl+Tab, select Version, and read the Version row in the ESP section.
+        On Windows, give the version of the Aquarius+ emulator.
+      placeholder: Hardware Beta 1, Aquarius+ System V1.8a
     validations:
       required: true
   - type: input

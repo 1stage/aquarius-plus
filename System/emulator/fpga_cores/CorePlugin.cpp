@@ -79,6 +79,10 @@ PackagePlugin resolvePackagePlugin(const char *devRoot, const std::string &name,
     const auto hostPath = VFSContext::getDefault()->resolveSDCardHostPath(requestedPath, &sdPath);
     if (hostPath.empty())
         return {};
+#ifdef __APPLE__
+    if (!isWorkerSDPathAllowed(sdPath))
+        return {};
+#endif
 
     std::error_code error;
     const auto package = fs::canonical(fs::u8path(hostPath).parent_path(), error);

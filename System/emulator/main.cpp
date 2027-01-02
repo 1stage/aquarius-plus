@@ -158,7 +158,15 @@ int main(int argc, char *argv[]) {
         core->emulateFrame(nullptr, 0);
         int width = 0, height = 0;
         core->getVideoSize(width, height);
-        return width > 0 && height > 0 ? 0 : 1;
+        if (width <= 0 || height <= 0 || width > 4096 || height > 4096)
+            return 1;
+        std::vector<uint32_t> pixels(static_cast<size_t>(width) * height);
+        core->getPixels(pixels.data(), width * sizeof(uint32_t));
+        uint32_t checksum = 0;
+        for (const auto pixel : pixels)
+            checksum = checksum * 31 + pixel;
+        printf("Core frame checksum: %08x\n", static_cast<unsigned>(checksum));
+        return 0;
     }
 #endif
 

@@ -490,6 +490,28 @@ bool isWorkerSDPathAllowed(const std::string &path) {
             return false;
     }
     return true;
+#elif defined(__APPLE__)
+    namespace fs = std::filesystem;
+    const auto root = fs::u8path(getSDCardHostPath(""));
+    const auto relative = fs::u8path(path);
+    if (!root.is_absolute() || relative.has_root_path())
+        return false;
+
+    std::error_code error;
+    auto item = fs::canonical(root, error);
+    if (error || !fs::is_directory(item, error))
+        return false;
+    for (const auto &component : relative) {
+        if (component == "." || component == "..")
+            return false;
+        item /= component;
+        const auto status = fs::symlink_status(item, error);
+        if (status.type() == fs::file_type::not_found && error == std::errc::no_such_file_or_directory)
+            continue;
+        if (error || (!fs::is_directory(status) && !fs::is_regular_file(status)))
+            return false;
+    }
+    return true;
 #else
     return false;
 #endif

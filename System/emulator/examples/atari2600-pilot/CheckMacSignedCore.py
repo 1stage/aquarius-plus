@@ -63,6 +63,7 @@ def check(emulator, sd_card, profile, description, expected):
         raise RuntimeError(f'{description}: unexpected exit code {result.returncode}\n'
                            f'{result.stdout}{result.stderr}')
     print(f'{description}: passed', flush=True)
+    return result.stdout
 
 
 def main():
@@ -72,7 +73,13 @@ def main():
         sd_card = root / 'SD card'
         plugin, signature = make_signed_package(sd_card, dylib, signing_key)
 
-        check(emulator, sd_card, root / 'approved', 'Load approved core', expected=True)
+        empty_picker = check(emulator, sd_card, root / 'approved', 'Load approved core', expected=True)
+        (sd_card / 'cores/2600/roms/Picker test.a26').write_bytes(bytes(1024))
+        filled_picker = check(emulator, sd_card, root / 'picker', 'Read package cartridge directory', expected=True)
+        empty_frame = next(line for line in empty_picker.splitlines() if line.startswith('Core frame checksum: '))
+        filled_frame = next(line for line in filled_picker.splitlines() if line.startswith('Core frame checksum: '))
+        if empty_frame == filled_frame:
+            raise RuntimeError('The package cartridge did not appear in the selector.')
 
         signed_bytes = signature.read_bytes()
         signature.unlink()
